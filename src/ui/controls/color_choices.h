@@ -14,17 +14,23 @@ namespace kobalt::ui {
 class ColorSwatch : public QAbstractButton
 {
 public:
-    ColorSwatch(const QColor &color, QWidget *parent) : QAbstractButton(parent), value(color)
+    explicit ColorSwatch(QWidget *parent) : QAbstractButton(parent)
     {
-        const auto label = color.isValid() ? color.name(QColor::HexRgb).toUpper()
-                                           : strings::get("header_footer.color_none");
-        setText(label);
-        setAccessibleName(label);
         setCheckable(true);
         setFocusPolicy(Qt::NoFocus);
         setFixedHeight(px(76));
         setMinimumWidth(0);
         setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+    }
+
+    void setColor(const QColor &color)
+    {
+        value = color;
+        const auto label = color.isValid() ? color.name(QColor::HexRgb).toUpper()
+                                           : strings::get("header_footer.color_none");
+        setText(label);
+        setAccessibleName(label);
+        update();
     }
 
     QColor color() const { return value; }
@@ -90,23 +96,32 @@ public:
 
     std::function<void(QColor)> chosen;
 
+    // Recolours the swatches in place and hides any left over. New swatches
+    // are created only when a list is longer than any before it; they are
+    // shown explicitly, since a row on a hidden card page would not show them.
     void setColors(const QVector<QColor> &colors)
     {
-        for (auto *swatch : swatches)
-            swatch->deleteLater();
-        swatches.clear();
-        for (const auto &color : colors) {
-            auto *swatch = new ColorSwatch(color, this);
-            swatch->setObjectName(
-                    objectName() + "_"
-                    + (color.isValid() ? color.name().mid(1) : QStringLiteral("none")));
+        while (swatches.size() < colors.size()) {
+            auto *swatch = new ColorSwatch(this);
             row->addWidget(swatch);
             swatches.append(swatch);
-            connect(swatch, &QAbstractButton::clicked, this, [this, color] {
-                setSelected(color);
+            connect(swatch, &QAbstractButton::clicked, this, [this, swatch] {
+                setSelected(swatch->color());
                 if (chosen)
-                    chosen(color);
+                    chosen(swatch->color());
             });
+        }
+        for (int index = 0; index < swatches.size(); ++index) {
+            auto *swatch = swatches[index];
+            const bool used = index < colors.size();
+            const auto color = used ? colors[index] : QColor();
+            swatch->setColor(color);
+            // A hidden swatch keeps no name a caller could find.
+            swatch->setObjectName(!used ? QString()
+                                        : objectName() + "_"
+                                                  + (color.isValid() ? color.name().mid(1)
+                                                                     : QStringLiteral("none")));
+            swatch->setVisible(used);
         }
         setSelected(selected);
     }
