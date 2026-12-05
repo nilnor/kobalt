@@ -121,8 +121,10 @@ private:
 
 // Draws a battery whose body fills `body`; the terminal sits outside it. A
 // negative percent draws an empty battery. Insets scale with the body height.
+// `outline`, when valid, draws the body's outline and terminal; the charge
+// level and bolt keep `ink`.
 void paintBattery(QPainter &painter, const QRectF &body, int percent, bool charging,
-                  const QColor &ink, const QColor &paper);
+                  const QColor &ink, const QColor &paper, const QColor &outline = QColor());
 // Draws the charging bolt upright around center, at the scale of a body
 // `scale` times the reference battery's height.
 void paintBatteryBolt(QPainter &painter, const QPointF &center, qreal scale, const QColor &ink,

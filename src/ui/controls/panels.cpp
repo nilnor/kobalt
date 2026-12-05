@@ -380,18 +380,19 @@ void AnnotationModeNotice::paintEvent(QPaintEvent *event)
 }
 
 void paintBattery(QPainter &painter, const QRectF &body, int percent, bool charging,
-                  const QColor &ink, const QColor &paper)
+                  const QColor &ink, const QColor &paper, const QColor &outline)
 {
     // The menu's battery is the reference size; smaller ones scale its parts.
     const qreal scale = body.height() / int(metrics::panel::batteryBodyHeight);
     const auto part = [scale](int pixels) { return px(pixels) * scale; };
+    const auto edge = outline.isValid() ? outline : ink;
     painter.save();
     painter.setRenderHint(QPainter::Antialiasing);
-    painter.setPen(QPen(ink, metrics::panel::batteryStroke));
+    painter.setPen(QPen(edge, metrics::panel::batteryStroke));
     painter.setBrush(Qt::NoBrush);
     painter.drawRect(body);
     painter.fillRect(QRectF(body.right() + part(2), body.center().y() - part(4), part(3), part(8)),
-                     ink);
+                     edge);
     auto fill = body.adjusted(part(4), part(4), -part(4), -part(4));
     fill.setWidth(qRound(fill.width() * qMax(0, percent) / 100.0));
     painter.fillRect(fill, ink);

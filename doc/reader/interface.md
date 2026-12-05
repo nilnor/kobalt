@@ -282,6 +282,15 @@ The reader's return control combines the arrow and optically centered title in o
 
 - Header size, footer size and padding apply to every book and preset. Adjusting them keeps the selected preset.
 
+- On colour displays, a palette cell left of the font button opens the Colors card. It sits in the title row, so the rows keep their pages; its accessible name says what has colours (Header, Footer, Battery) or None. The palette is filled with four colour wedges under its outline, since colour e-paper shows colour only in large areas; pressed, it shows the plain glyph.
+  - The card chooses the header and footer background and text, and the battery's fill and outline for Normal, Low and Charging, from fixed swatches that suit colour e-paper. Low at sets the level, 10% to 30%, at or below which the low colours apply while not charging. It does not change Battery warning.
+  - Its preview shows both strips with the layout's fields and the battery in the chosen state, and the three states side by side. Done saves; Cancel keeps the colours. Colours apply to every book and preset and keep the preset.
+  - A background fills the whole strip, including its padding and progress bar, and progress-bar ticks cut through to it. A missing battery colour falls back to Normal's, then to the slot's text; a missing outline follows the fill.
+  - Slot Options adds a Color row for the slot's own text, which overrides the strip's text colour and belongs to the Custom layout.
+  - In dark mode, backgrounds become deep shades of their colour, and grey or black text and outlines become their light opposite. Coloured text keeps its colour.
+  - On a display without colour, the rows are hidden and the strips draw as before. Saved colours stay and return on a colour display.
+  - A turn with coloured strips refreshes the whole screen in full mode without a flash, as a page with colour does, and skips the page animation.
+
 | Setting | Off | S | M | L | XL |
 | --- | --- | --- | --- | --- | --- |
 | Header or footer text | Hidden | 24 px | 26 px | 28 px | 48 px |

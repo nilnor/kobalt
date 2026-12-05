@@ -731,6 +731,8 @@ private:
                                      *paddingControl = nullptr;
     QVector<QPushButton *> progressBarButtons;
     QPushButton *progressTicksButton = nullptr;
+    void openStripColors();
+    void saveStripColors(const kobalt::headerfooter::Colors &colors);
     // Header and footer and the field list fill the reading area like
     // Chapters, over the Layout panel, which stays open beneath them.
     kobalt::reader::HeaderFooterView *headerFooterView = nullptr;
@@ -752,6 +754,7 @@ private:
                               const std::function<void()> &cancel);
     // Reads the preset and layout from the preferences and shows them.
     void loadChrome();
+    void loadStripColors();
     // Saves the preset, and the Custom layout when given, then shows them.
     void saveChrome(kobalt::headerfooter::Preset preset,
                     const kobalt::headerfooter::Layout *custom = nullptr,

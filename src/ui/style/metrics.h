@@ -335,6 +335,9 @@ inline constexpr Px dashHeight{ 6 }, shortDash{ 22 }, longDash{ 46 };
 // A sheet that would stop this close below the toolbar meets it instead, so
 // the two heavy rules do not read as one thick line.
 inline constexpr Px toolbarSnap{ spacing::section };
+// The Colors card puts each caption beside its swatches, in a column wide
+// enough for Background.
+inline constexpr Px colorCaptionWidth{ 170 };
 
 } // namespace headerFooter
 

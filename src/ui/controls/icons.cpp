@@ -1061,6 +1061,23 @@ QIcon controlIcon(ControlIcon icon, QColor color, bool sideButtons)
     return QIcon(new VectorIconEngine(icon, color, sideButtons));
 }
 
+QPainterPath controlIconPath(ControlIcon icon, const QRectF &bounds)
+{
+    // The transform paintGeometry() uses for an original asset.
+    const auto shape = geometry(icon, false);
+    const qreal side = qMin(bounds.width(), bounds.height());
+    QTransform transform;
+    transform.translate(bounds.center().x() - side / 2, bounds.center().y() - side / 2);
+    if (shape.canvas == 256 && (icon < ControlIcon::WifiNone || icon > ControlIcon::WifiMedium)) {
+        transform.translate(side / 2, side / 2);
+        transform.scale(side / shape.canvas, side / shape.canvas);
+        transform.translate(-shape.inkBounds().center().x(), -shape.inkBounds().center().y());
+    } else {
+        transform.scale(side / shape.canvas, side / shape.canvas);
+    }
+    return transform.map(shape.path);
+}
+
 void Button::setIconConfiguration(ButtonIcon configuration)
 {
     if (!hasConfiguredIcon || !(configuredIcon == configuration)) {

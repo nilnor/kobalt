@@ -3969,6 +3969,123 @@ int previewBodyLineCount(QWidget *previewMap)
     return lines;
 }
 
+// Colours for the strips, the battery and a slot: chosen in the Colors
+// card and Slot Options, saved apart from the preset, drawn only while
+// the display shows colour.
+void checkHeaderFooterColors(int preset, bool dark)
+{
+    Fixture fixture(dark);
+    QVERIFY(fixture.prepared);
+    // The phone's own preset has no header; colour the Kobalt one.
+    auto preferences = storage::readJson(fixture.paths.preferences());
+    preferences[headerfooter::presetKey] = "default";
+    QVERIFY(storage::writeJson(fixture.paths.preferences(), preferences));
+    selectPreview(fixture, preset);
+    QSignalSpy opened(&fixture.window, &desktop::Window::bookOpened);
+    fixture.window.openBook(book);
+    QTRY_COMPARE_WITH_TIMEOUT(opened.count(), 1, 10000);
+    QTRY_VERIFY(!fixture.state().value("busy").toBool()
+                && !fixture.state().value("preview_busy").toBool());
+    auto *page = static_cast<ReadingPage *>(fixture.widget("readingPage"));
+    QVERIFY(page && page->showHeader() && page->showFooter());
+    const auto plainHeader = page->headerImage().pixelColor(1, 1);
+    QVERIFY(!page->stripsHaveColour());
+    // Dark mode shows the background as a deep shade of itself.
+    const QColor chosenHeader("#bbdefb");
+    const auto headerPaper = dark ? headerfooter::darkBackground(chosenHeader) : chosenHeader;
+    const auto name = screenshotVariant(preset, dark);
+    QVERIFY(fixture.press("readingPage"));
+    QVERIFY(fixture.press("navigationLayout"));
+    QTRY_VERIFY(fixture.visible("headerFooter"));
+    QVERIFY(fixture.press("headerFooter"));
+    QTRY_VERIFY(fixture.visible("headerFooterView"));
+    // A cell beside the font button, so the rows keep their pages.
+    auto *row = fixture.widget("headerFooterColors");
+    QTRY_VERIFY(row && row->isVisible());
+    const auto colorsName = [](const QString &summary) {
+        return strings::get("header_footer.slot_value")
+                .arg(strings::get("header_footer.colors"), summary);
+    };
+    QCOMPARE(row->accessibleName(), colorsName(strings::get("header_footer.color_none")));
+    QVERIFY(fixture.press("headerFooterColors"));
+    QTRY_VERIFY(fixture.visible("headerFooterColorsPopup"));
+    for (const auto *swatch : { "headerColorsBackground_bbdefb", "footerColorsText_1565c0",
+                                "batteryColorsFill_007000" }) {
+        QVERIFY(fixture.revealCardRow(fixture.widget(swatch)));
+        QVERIFY(fixture.press(swatch));
+    }
+    // Low has its own colours; choosing one leaves Normal's.
+    QVERIFY(fixture.revealCardRow(fixture.widget("headerFooterBatteryState_1")));
+    QVERIFY(fixture.press("headerFooterBatteryState_1"));
+    QVERIFY(fixture.revealCardRow(fixture.widget("batteryColorsFill_ff0000")));
+    QVERIFY(fixture.press("batteryColorsFill_ff0000"));
+    QVERIFY(fixture.revealCardRow(fixture.widget("headerFooterLowBattery_15")));
+    QVERIFY(fixture.press("headerFooterLowBattery_15"));
+    // A paged card shows the preview with the header swatches.
+    QVERIFY(fixture.revealCardRow(fixture.widget("headerColorsBackground_bbdefb")));
+    QVERIFY(capture(fixture, name + "-header-footer-colors-card"));
+    QVERIFY(fixture.revealCardRow(fixture.widget("headerFooterBatteryState_2")));
+    QVERIFY(fixture.press("headerFooterBatteryState_2"));
+    QVERIFY(fixture.revealCardRow(fixture.widget("headerFooterColorsDone")));
+    QVERIFY(fixture.press("headerFooterColorsDone"));
+    QTRY_VERIFY(!fixture.visible("headerFooterColorsPopup"));
+    const auto saved = [&] {
+        return headerfooter::colorsFromJson(storage::readJson(fixture.paths.preferences())
+                                                    .value(headerfooter::colorsKey)
+                                                    .toObject());
+    };
+    QTRY_COMPARE(saved().headerBackground, QColor("#bbdefb"));
+    QCOMPARE(saved().footerText, QColor("#1565c0"));
+    QCOMPARE(saved().batteryColors(headerfooter::BatteryState::Normal).fill, QColor("#007000"));
+    QCOMPARE(saved().batteryColors(headerfooter::BatteryState::Low).fill, QColor("#ff0000"));
+    QCOMPARE(saved().lowBattery, 15);
+    // Colours do not change the preset.
+    QVERIFY(!storage::readJson(fixture.paths.preferences()).contains(headerfooter::customKey));
+    QTRY_COMPARE(
+            row->accessibleName(),
+            colorsName(QString("%1, %2, %3")
+                               .arg(strings::get("reader.header"), strings::get("reader.footer"),
+                                    strings::get("header_footer.battery"))));
+    page->refreshStrips();
+    QTRY_COMPARE(page->headerImage().pixelColor(1, 1), headerPaper);
+    QVERIFY(page->stripsHaveColour());
+
+    // A slot's own colour, from Slot Options.
+    QVERIFY(fixture.reveal(fixture.widget("headerFooterSlot0")));
+    QVERIFY(fixture.press("headerFooterSlot0"));
+    QTRY_VERIFY(fixture.visible("headerFooterChooser"));
+    QVERIFY(fixture.press("headerFooterSlotOptions"));
+    QTRY_VERIFY(fixture.visible("headerFooterSlotOptionsPopup"));
+    auto *slotColor = fixture.widget("headerFooterSlotColor_c62828");
+    QVERIFY(slotColor && fixture.revealCardRow(slotColor));
+    QVERIFY(fixture.press("headerFooterSlotColor_c62828"));
+    QVERIFY(fixture.revealCardRow(fixture.widget("headerFooterOptionsDone")));
+    QVERIFY(fixture.press("headerFooterOptionsDone"));
+    QTRY_VERIFY(!fixture.visible("headerFooterSlotOptionsPopup"));
+    QTRY_COMPARE(headerfooter::color(storage::readJson(fixture.paths.preferences())
+                                             .value(headerfooter::customKey)
+                                             .toObject()
+                                             .value("colors")
+                                             .toArray()
+                                             .at(0)),
+                 QColor("#c62828"));
+    QVERIFY(fixture.press("headerFooterFieldsClose"));
+    QTRY_VERIFY(!fixture.visible("headerFooterChooser"));
+    QVERIFY(capture(fixture, name + "-header-footer-colors"));
+    page->refreshStrips();
+    QTRY_COMPARE(page->headerImage().pixelColor(1, 1), headerPaper);
+
+    // Without colour the strips draw as before, and the choices stay.
+    auto *panel = fixture.window.findChild<QComboBox *>("desktopEinkSimulation");
+    QVERIFY(panel);
+    // Fake Carta 1300, the last panel, has no colour.
+    panel->setCurrentIndex(panel->count() - 1);
+    page->refreshStrips();
+    QTRY_COMPARE(page->headerImage().pixelColor(1, 1), plainHeader);
+    QVERIFY(!page->stripsHaveColour());
+    QCOMPARE(saved().headerBackground, QColor("#bbdefb"));
+}
+
 void checkHeaderFooterSizes(int preset, bool dark)
 {
     using namespace headerfooter;
@@ -12088,6 +12205,15 @@ printf '[{"file":"%s.png","scene":"%s"}]' "$3" "$KOBALT_GALLERY_CAPTURE" > "$2/p
         QCOMPARE(header.pixelColor(tickX, rule), paper);
         QCOMPARE(header.pixelColor(tickX, fill), paper);
         QVERIFY(header.pixelColor(tickX + 4, rule) != paper);
+    }
+
+    void headerFooterColors_data() { screenshotVariants(); }
+
+    void headerFooterColors()
+    {
+        QFETCH(int, preset);
+        QFETCH(bool, dark);
+        checkHeaderFooterColors(preset, dark);
     }
 
     void headerFooterSizes_data() { screenshotVariants(); }
@@ -22265,6 +22391,15 @@ private slots:
         QFETCH(int, preset);
         QFETCH(bool, dark);
         checkHeaderFooterSizes(preset, dark);
+    }
+
+    void headerFooterColors_data() { screenshotVariants(); }
+
+    void headerFooterColors()
+    {
+        QFETCH(int, preset);
+        QFETCH(bool, dark);
+        checkHeaderFooterColors(preset, dark);
     }
 
     void menuBookProgress_data() { screenshotVariants(); }
