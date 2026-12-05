@@ -1,6 +1,7 @@
 #pragma once
 #include <QColor>
 #include <QIcon>
+#include <QPainterPath>
 #include <QRectF>
 #include <QString>
 
@@ -205,6 +206,9 @@ void paintTintedIcon(QPainter &painter, const QIcon &icon, const QRect &rect, co
                      QIcon::State state = QIcon::Off);
 // The same icon in one color, for Qt's own painting in every mode.
 QIcon tintedIcon(const QIcon &icon, const QSize &size, const QColor &color);
+// The icon's outline as controlIcon() paints it into `bounds`, for filling
+// or drawing over parts of it.
+QPainterPath controlIconPath(ControlIcon icon, const QRectF &bounds);
 // How far to move an icon's square box so its ink, not the box, is centred.
 int iconInkOffset(ControlIcon icon, int size);
 QStringList bookmarkIconNames();
