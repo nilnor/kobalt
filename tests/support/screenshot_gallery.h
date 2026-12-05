@@ -252,6 +252,8 @@ inline QMap<QString, QString> makeScreenshotTitles()
         { "header-footer-padding", "Header and footer padding" },
         { "header-footer-large", "Headers and footers: enlarged text" },
         { "header-footer-off", "Headers and footers: disabled" },
+        { "header-footer-colors", "Headers and footers: colors" },
+        { "header-footer-colors-card", "Header and footer colors" },
         { "menu-book-progress", "Reading menu with book progress" },
         { "menu-paired-actions", "Reading menu with Highlight links and Return to page" },
         { "menu-highlight-action", "Reading menu with Highlight links only" },
