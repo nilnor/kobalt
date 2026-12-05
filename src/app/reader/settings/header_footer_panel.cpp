@@ -622,6 +622,47 @@ void arrangeBar(QWidget *owner, QWidget *cell, QLabel *title)
                        qMax(1, cellLeft - 2 * int(metrics::chrome::inset)), barHeight);
 }
 
+// The Colors cell shows only on colour displays, so its palette is filled
+// with colour: four saturated wedges under the outline. Colour e-paper
+// filters colour more coarsely than it draws ink, so only large areas
+// show it; small dots do not. A pressed or disabled cell keeps the plain
+// glyph.
+class ColorsCell final : public ui::CellButton
+{
+public:
+    explicit ColorsCell(QWidget *parent) : ui::CellButton(ui::ControlIcon::Palette, parent) { }
+
+protected:
+    void paintEvent(QPaintEvent *event) override
+    {
+        ui::CellButton::paintEvent(event);
+        if (!isEnabled() || isDown())
+            return;
+        const int size = metrics::chrome::cellIcon;
+        const QRectF glyph((width() - size) / 2, (height() - size) / 2, size, size);
+        // The outline's second contour is the palette's inside edge.
+        const auto contours =
+                ui::controlIconPath(ui::ControlIcon::Palette, glyph).toSubpathPolygons();
+        if (contours.size() < 2)
+            return;
+        QPainterPath inside;
+        inside.addPolygon(contours[1]);
+        // Hard stops make four wedges around the palette's middle.
+        QConicalGradient wedges(inside.boundingRect().center(), 45);
+        static const QRgb colors[] = { 0xff1a1a, 0xffb000, 0x00b000, 0x0060ff };
+        for (int index = 0; index < 4; ++index) {
+            wedges.setColorAt(index / 4.0, QColor(colors[index]));
+            wedges.setColorAt((index + 1) / 4.0 - 0.0001, QColor(colors[index]));
+        }
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.fillPath(inside, wedges);
+        // The outline and wells again, over the colour.
+        ui::controlIcon(ui::ControlIcon::Palette, palette().color(QPalette::WindowText))
+                .paint(&painter, glyph.toRect());
+    }
+};
+
 QLabel *barTitle(QWidget *parent, const char *name)
 {
     auto *title = new ui::InterfaceLabel(parent);
@@ -652,7 +693,7 @@ HeaderFooterView::HeaderFooterView(QWidget *parent) : ui::Panel(parent)
     fontButton->setObjectName("stripFontPicker");
     fontButton->setAccessibleName(strings::get("settings.header_footer_font"));
     fontButton->setRule(Qt::LeftEdge);
-    colorsButton = new ui::CellButton(ui::ControlIcon::Palette, heading);
+    colorsButton = new ColorsCell(heading);
     colorsButton->setObjectName("headerFooterColors");
     colorsButton->setAccessibleName(strings::get("header_footer.colors"));
     colorsButton->setRule(Qt::LeftEdge);

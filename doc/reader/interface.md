@@ -282,7 +282,7 @@ The reader's return control combines the arrow and optically centered title in o
 
 - Header size, footer size and padding apply to every book and preset. Adjusting them keeps the selected preset.
 
-- On colour displays, a palette cell left of the font button opens the Colors card. It sits in the title row, so the rows keep their pages; its accessible name says what has colours (Header, Footer, Battery) or None.
+- On colour displays, a palette cell left of the font button opens the Colors card. It sits in the title row, so the rows keep their pages; its accessible name says what has colours (Header, Footer, Battery) or None. The palette is filled with four colour wedges under its outline, since colour e-paper shows colour only in large areas; pressed, it shows the plain glyph.
   - The card chooses the header and footer background and text, and the battery's fill and outline for Normal, Low and Charging, from fixed swatches that suit colour e-paper. Low at sets the level, 10% to 30%, at or below which the low colours apply while not charging. It does not change Battery warning.
   - Its preview shows both strips with the layout's fields and the battery in the chosen state, and the three states side by side. Done saves; Cancel keeps the colours. Colours apply to every book and preset and keep the preset.
   - A background fills the whole strip, including its padding and progress bar, and progress-bar ticks cut through to it. A missing battery colour falls back to Normal's, then to the slot's text; a missing outline follows the fill.
