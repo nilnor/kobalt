@@ -280,12 +280,22 @@ void Reader::syncStatusTimer()
         statusTimer->start();
 }
 
+void Reader::loadStripColors()
+{
+    // Colours draw only on colour displays. The saved choices stay, so a
+    // profile moved to a colour device shows them again.
+    page->stripColors = kobalt::headerfooter::savedColors(preferences);
+    if (!page->colorDisplay)
+        page->colorDisplay = [this] { return hasColorDisplay(); };
+}
+
 void Reader::loadChrome()
 {
     const auto chrome = kobalt::headerfooter::select(preferences, services.display.phoneLayout);
     chromePreset = chrome.preset;
     const int top = page->topHeight(), bottom = page->bottomHeight();
     page->chrome = chrome.layout;
+    loadStripColors();
     showChapterText();
     syncChromeControls();
     if (top == page->topHeight() && bottom == page->bottomHeight())
@@ -317,6 +327,38 @@ void Reader::applyStripText(const kobalt::headerfooter::Layout &layout)
     persistAppliedSetting(before, next);
     loadChrome();
     refresh();
+}
+
+void Reader::openStripColors()
+{
+    using namespace kobalt::headerfooter;
+    const auto values = chromeValues(ChromeFields::SlotMap);
+    kobalt::reader::SlotContents contents;
+    for (int slot = 0; slot < slotCount; ++slot)
+        contents[slot] =
+                content(page->chrome.slotFields[slot], values, page->chrome.uppercase[slot]);
+    headerFooterView->openColors(page->chrome, contents, page->stripColors);
+}
+
+// Colours apply to every book and preset, so they keep their own key and
+// leave the preset as it is.
+void Reader::saveStripColors(const kobalt::headerfooter::Colors &colors)
+{
+    auto next = preferences;
+    next[kobalt::headerfooter::colorsKey] = kobalt::headerfooter::toJson(colors);
+    if (next == preferences)
+        return;
+    writePreferences(next, [this](const QJsonObject &applied, bool ok) {
+        if (!ok) {
+            appearanceEdit.setError(strings::get("reader.could_not_save_reader_settings"));
+            refresh();
+            return;
+        }
+        preferences = applied;
+        appearanceEdit.clearError();
+        loadChrome();
+        refresh();
+    });
 }
 
 void Reader::saveChrome(kobalt::headerfooter::Preset preset,
@@ -377,10 +419,12 @@ void Reader::syncChromeControls()
         else if (!current.footerEnabled)
             hint = "header_footer.footer_off_hint";
         slotHint->setText(strings::get(hint));
+        slotMap->setColors(page->stripColors, hasColorDisplay());
         slotMap->setSlots(current, contents);
         slotMap->setProgress(page->progressFraction, session->chapterTicks());
         if (view == fieldChooser) {
             fieldChooser->debug = features::debugMode(preferences);
+            fieldChooser->colorDisplay = hasColorDisplay();
             const int slot = fieldChooser->slot();
             fieldChooser->open(slot, current.slotFields[slot], values, current.slotOptions(slot),
                                footerSlot(slot) ? page->footerTextPixels()
@@ -420,6 +464,26 @@ void Reader::syncChromeControls()
                          starred ? strings::get("header_footer.preset.modified_name")
                                            .arg(presetLabel(chromePreset))
                                  : presetLabel(chromePreset)));
+    {
+        // Colours are offered only on colour displays; saved ones stay.
+        headerFooterView->setColorsAvailable(hasColorDisplay());
+        // The button's accessible name says what has colours, or None.
+        const auto &colors = page->stripColors;
+        QStringList parts;
+        if (colors.headerBackground || colors.headerText)
+            parts << strings::get("reader.header");
+        if (colors.footerBackground || colors.footerText)
+            parts << strings::get("reader.footer");
+        for (const auto &state : colors.battery)
+            if ((state.fill || state.outline)
+                && !parts.contains(strings::get("header_footer.battery")))
+                parts << strings::get("header_footer.battery");
+        const auto summary = parts.isEmpty() ? strings::get("header_footer.color_none")
+                                             : parts.join(QStringLiteral(", "));
+        headerFooterView->colorsButton->setAccessibleName(
+                strings::get("header_footer.slot_value")
+                        .arg(strings::get("header_footer.colors"), summary));
+    }
 }
 
 QWidget *Reader::chromeView() const
@@ -460,6 +524,7 @@ void Reader::openFieldChooser(int slot)
     const auto &current = page->chrome;
     auto *chooser = ensureFieldChooser();
     chooser->debug = features::debugMode(preferences);
+    chooser->colorDisplay = hasColorDisplay();
     chooser->open(slot, current.slotFields[slot], chromeValues(ChromeFields::Chooser),
                   current.slotOptions(slot),
                   slot < 3 ? page->headerTextPixels() : page->footerTextPixels());
@@ -1219,6 +1284,7 @@ void Reader::finishSettingsWrite(const QJsonObject &next, bool saved)
     const auto chrome = kobalt::headerfooter::select(preferences, services.display.phoneLayout);
     chromePreset = chrome.preset;
     page->chrome = chrome.layout;
+    loadStripColors();
     syncChromeControls();
     applyEdgeLight();
     if (chapterGraph.built())

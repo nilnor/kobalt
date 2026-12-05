@@ -292,6 +292,18 @@ void DesktopTests::headerFooterProgressTop()
     QVERIFY(header.pixelColor(tickX + 4, rule) != paper);
 }
 
+void DesktopTests::headerFooterColors_data()
+{
+    screenshotVariants();
+}
+
+void DesktopTests::headerFooterColors()
+{
+    QFETCH(int, preset);
+    QFETCH(bool, dark);
+    checkHeaderFooterColors(preset, dark);
+}
+
 void DesktopTests::headerFooterSizes_data()
 {
     screenshotVariants();

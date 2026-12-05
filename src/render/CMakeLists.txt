@@ -1,4 +1,5 @@
 add_library(kobalt_render STATIC
+    header_footer_colors.cpp
     page_content.cpp
     page_refresh_regions.cpp
     preview_paint.cpp

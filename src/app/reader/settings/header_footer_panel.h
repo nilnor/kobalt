@@ -8,6 +8,7 @@
 #include <functional>
 
 namespace kobalt::ui {
+class ColorChoices;
 class DescribedOption;
 class ListHeader;
 class RadioList;
@@ -33,6 +34,9 @@ public:
     // The bar's fill and chapter ticks follow the book, as on the page.
     void setProgress(qreal fraction, const QVector<double> &ticks);
     void updateBattery(const headerfooter::Values &values);
+    // The strip, slot and battery colours, as the page draws them. Without
+    // `shown`, as on a display without colour, the map keeps its shading.
+    void setColors(const headerfooter::Colors &colors, bool shown);
     QPushButton *cell(int slot) const;
     std::function<void(int)> chosen;
     QSize sizeHint() const override;
@@ -47,8 +51,11 @@ private:
     class Cell;
     void setSlot(int slot, const headerfooter::Content &content);
     void updateSlotAppearance();
+    headerfooter::StripInks stripInks(bool footer) const;
     std::array<Cell *, headerfooter::slotCount> cells{};
     headerfooter::Layout layout;
+    headerfooter::Colors colors;
+    bool colorsShown = false;
     ReadingPage::ReflowLayout bodyLayout;
     qreal progress = 0;
     QVector<double> ticks;
@@ -95,11 +102,34 @@ public:
     int preferredHeight(int width) const;
     std::function<void()> closed;
     ui::CellButton *fontButton;
+    // Opens the Colors card. It sits left of the font button, in the title
+    // row, so the rows keep their pages; only colour displays show it.
+    ui::CellButton *colorsButton;
+    void setColorsAvailable(bool available);
+
+    // The Colors card over the view: both strips' background and text, and
+    // the battery in each state, with a preview of the layout. Done passes
+    // the choices to colorsChanged; Cancel leaves them.
+    void openColors(const headerfooter::Layout &layout, const SlotContents &contents,
+                    const headerfooter::Colors &colors);
+    bool colorsOpen() const;
+    std::function<void(const headerfooter::Colors &)> colorsChanged;
 
 protected:
     void resizeEvent(QResizeEvent *) override;
 
 private:
+    class ColorsPreview;
+    ui::ModalOverlay *colorsPopup = nullptr;
+    ColorsPreview *colorsPreview = nullptr;
+    headerfooter::Colors draftColors;
+    headerfooter::BatteryState batteryState = headerfooter::BatteryState::Normal;
+    ui::ColorChoices *headerBackground = nullptr, *headerText = nullptr,
+                     *footerBackground = nullptr, *footerText = nullptr, *batteryFill = nullptr,
+                     *batteryOutline = nullptr;
+    QVector<QPushButton *> batteryStateButtons, lowBatteryButtons;
+    void buildColors();
+    void showColors();
     ui::Panel *heading;
     ui::CellButton *close;
     QLabel *title;
@@ -130,6 +160,8 @@ public:
     // Debug mode: the list also offers the performance fields. Without it
     // the list shows one only when the slot has it. Applies at open().
     bool debug = false;
+    // Slot Options offers a colour only on colour displays. Applies at open().
+    bool colorDisplay = false;
 
     std::function<void(headerfooter::Field)> selected;
     std::function<void(headerfooter::SlotOptions)> optionsChanged;
@@ -153,6 +185,8 @@ private:
     ui::DescribedOption *uppercase;
     ui::DescribedOption *alignToMargin;
     ui::DescribedOption *greyscale;
+    QWidget *colorRow;
+    ui::ColorChoices *colorChoices;
     headerfooter::SlotOptions slotOptions;
     headerfooter::Field currentField = headerfooter::Field::Nothing;
     // The row of the slot's field until the page that holds it is chosen.

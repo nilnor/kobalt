@@ -1628,6 +1628,8 @@ void checkPercentageFormat(int preset, bool dark, bool screenshots);
 
 int previewBodyLineCount(QWidget *previewMap);
 
+void checkHeaderFooterColors(int preset, bool dark);
+
 void checkHeaderFooterSizes(int preset, bool dark);
 
 // The plain menu shows the current book progress and hides it when a panel opens.
