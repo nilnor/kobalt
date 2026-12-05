@@ -71,7 +71,7 @@ int main()
             "Strip inks do not prefer the slot colour, then the strip's, then the reader's");
     const auto dark =
             stripInks(coloured, strips, false, true, QColor(Qt::white), QColor(Qt::black));
-    require(dark.paper.lightness() <= 64 && dark.paper.hue() == QColor("#bbdefb").hue(),
+    require(dark.paper.lightness() <= 64 && qAbs(dark.paper.hue() - QColor("#bbdefb").hue()) <= 3,
             "Dark mode did not deepen the background");
     require(darkInk(QColor(Qt::black)) == QColor(Qt::white)
                     && darkInk(QColor("#c62828")) == QColor("#c62828"),

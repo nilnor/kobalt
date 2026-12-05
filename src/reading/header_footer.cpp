@@ -582,8 +582,7 @@ QColor darkBackground(const QColor &color)
     // without glaring beside the dark page.
     constexpr int deepest = 64;
     const auto hsl = color.toHsl();
-    return QColor::fromHsl(hsl.hslHue(), hsl.hslSaturation(), qMin(hsl.lightness(), deepest))
-            .toRgb();
+    return QColor::fromHsl(hsl.hslHue(), hsl.hslSaturation(), qMin(hsl.lightness(), deepest)).rgb();
 }
 
 QColor darkInk(const QColor &color)
@@ -595,7 +594,7 @@ QColor darkInk(const QColor &color)
     const auto hsl = color.toHsl();
     if (hsl.hslSaturation() >= grey)
         return color;
-    return QColor::fromHsl(hsl.hslHue(), hsl.hslSaturation(), 255 - hsl.lightness()).toRgb();
+    return QColor::fromHsl(hsl.hslHue(), hsl.hslSaturation(), 255 - hsl.lightness()).rgb();
 }
 
 StripInks stripInks(const Layout &layout, const Colors &colors, bool footer, bool dark,

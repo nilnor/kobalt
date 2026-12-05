@@ -12093,25 +12093,39 @@ printf '[{"file":"%s.png","scene":"%s"}]' "$3" "$KOBALT_GALLERY_CAPTURE" > "$2/p
     // Colours for the strips, the battery and a slot: chosen in the Colors
     // card and Slot Options, saved apart from the preset, drawn only while
     // the display shows colour.
+    void headerFooterColors_data() { screenshotVariants(); }
+
     void headerFooterColors()
     {
-        Fixture fixture;
+        QFETCH(int, preset);
+        QFETCH(bool, dark);
+        Fixture fixture(dark);
         QVERIFY(fixture.prepared);
+        // The phone's own preset has no header; colour the Kobalt one.
+        auto preferences = storage::readJson(fixture.paths.preferences());
+        preferences[headerfooter::presetKey] = "default";
+        QVERIFY(storage::writeJson(fixture.paths.preferences(), preferences));
+        selectPreview(fixture, preset);
         QSignalSpy opened(&fixture.window, &desktop::Window::bookOpened);
         fixture.window.openBook(book);
         QTRY_COMPARE_WITH_TIMEOUT(opened.count(), 1, 10000);
-        QTRY_VERIFY(!fixture.state().value("busy").toBool());
+        QTRY_VERIFY(!fixture.state().value("busy").toBool()
+                    && !fixture.state().value("preview_busy").toBool());
         auto *page = static_cast<ReadingPage *>(fixture.widget("readingPage"));
         QVERIFY(page && page->showHeader() && page->showFooter());
         const auto plainHeader = page->headerImage().pixelColor(1, 1);
         QVERIFY(!page->stripsHaveColour());
+        // Dark mode shows the background as a deep shade of itself.
+        const QColor chosenHeader("#bbdefb");
+        const auto headerPaper = dark ? headerfooter::darkBackground(chosenHeader) : chosenHeader;
         const auto captures = qEnvironmentVariable("KOBALT_CAPTURE_HEADER_FOOTER");
         const auto capture = [&](const char *name) {
             if (captures.isEmpty())
                 return true;
             QCoreApplication::processEvents();
             return QDir().mkpath(captures)
-                    && fixture.window.readerWindow()->grab().save(captures + '/' + name + ".png");
+                    && fixture.window.readerWindow()->grab().save(
+                            captures + '/' + screenshotVariant(preset, dark) + '-' + name + ".png");
         };
         QVERIFY(fixture.press("readingPage"));
         QVERIFY(fixture.press("navigationLayout"));
@@ -12167,7 +12181,7 @@ printf '[{"file":"%s.png","scene":"%s"}]' "$3" "$KOBALT_GALLERY_CAPTURE" > "$2/p
                                              strings::get("reader.footer"),
                                              strings::get("header_footer.battery"))));
         page->refreshStrips();
-        QTRY_COMPARE(page->headerImage().pixelColor(1, 1), QColor("#bbdefb"));
+        QTRY_COMPARE(page->headerImage().pixelColor(1, 1), headerPaper);
         QVERIFY(page->stripsHaveColour());
 
         // A slot's own colour, from Slot Options.
@@ -12194,9 +12208,10 @@ printf '[{"file":"%s.png","scene":"%s"}]' "$3" "$KOBALT_GALLERY_CAPTURE" > "$2/p
         QTRY_VERIFY(!fixture.visible("headerFooterChooser"));
         QVERIFY(capture("colors-view"));
         page->refreshStrips();
-        QTRY_COMPARE(page->headerImage().pixelColor(1, 1), QColor("#bbdefb"));
+        QTRY_COMPARE(page->headerImage().pixelColor(1, 1), headerPaper);
         if (!captures.isEmpty())
-            QVERIFY(page->snapshot().save(captures + "/colors-page.png"));
+            QVERIFY(page->snapshot().save(captures + '/' + screenshotVariant(preset, dark)
+                                          + "-colors-page.png"));
 
         // Without colour the strips draw as before, and the choices stay.
         auto *panel = fixture.window.findChild<QComboBox *>("desktopEinkSimulation");
