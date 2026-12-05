@@ -685,6 +685,7 @@ void Reader::buildReadingPage()
     const auto chrome = kobalt::headerfooter::select(preferences, services.phoneLayout);
     chromePreset = chrome.preset;
     page->chrome = chrome.layout;
+    loadStripColors();
 }
 
 void Reader::openImagePreview(QPoint point, const QString &resource)
@@ -1452,6 +1453,11 @@ void Reader::buildAppearance(const kobalt::reader::AppearanceLayout &layout)
     paddingControl = appearance.paddingControl;
     progressBarButtons = appearance.progressBarButtons;
     progressTicksButton = appearance.progressTicksButton;
+    connect(headerFooterView->colorsButton, &QPushButton::clicked, this,
+            [this] { openStripColors(); });
+    headerFooterView->colorsChanged = [this](const kobalt::headerfooter::Colors &colors) {
+        saveStripColors(colors);
+    };
     connect(headerFooterRow, &QPushButton::clicked, this, [this] { openHeaderFooterView(); });
     // Close returns to the Layout panel, which stayed open beneath the view.
     connect(headerFooterView->fontButton, &QPushButton::clicked, this,

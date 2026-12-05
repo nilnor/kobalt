@@ -174,7 +174,7 @@ bool Layout::footer() const
 
 SlotOptions Layout::slotOptions(int slot) const
 {
-    return { uppercase[slot], alignToMargin[slot], greyscale[slot] };
+    return { uppercase[slot], alignToMargin[slot], greyscale[slot], colors[slot] };
 }
 
 void Layout::setSlotOptions(int slot, SlotOptions options)
@@ -182,6 +182,7 @@ void Layout::setSlotOptions(int slot, SlotOptions options)
     uppercase[slot] = options.uppercase;
     alignToMargin[slot] = slot % 3 != 1 && options.alignToMargin;
     greyscale[slot] = options.greyscale;
+    colors[slot] = options.color.isValid() ? QColor(options.color.rgb()) : QColor();
 }
 
 bool Layout::operator==(const Layout &other) const
@@ -190,8 +191,9 @@ bool Layout::operator==(const Layout &other) const
             && stripPadding == other.stripPadding && footerSize == other.footerSize
             && headerEnabled == other.headerEnabled && footerEnabled == other.footerEnabled
             && uppercase == other.uppercase && alignToMargin == other.alignToMargin
-            && greyscale == other.greyscale && progressBar == other.progressBar
-            && progressBarTop == other.progressBarTop && progressTicks == other.progressTicks;
+            && greyscale == other.greyscale && colors == other.colors
+            && progressBar == other.progressBar && progressBarTop == other.progressBarTop
+            && progressTicks == other.progressTicks;
 }
 
 Layout presetLayout(Preset preset)
@@ -335,6 +337,11 @@ QJsonObject toJson(const Layout &layout)
             flags.append(value);
         object[entry.first] = flags;
     }
+    // Optional. Older builds ignore it and may drop it when they save.
+    QJsonArray colors;
+    for (const auto &value : layout.colors)
+        colors.append(colorValue(value));
+    object["colors"] = colors;
     object["progress_bar"] = layout.progressBar;
     // Optional. Older builds ignore it and draw the bar at the bottom.
     object["progress_bar_position"] = QString::fromLatin1(layout.progressBarTop ? "top" : "bottom");
@@ -365,12 +372,15 @@ Layout fromJson(const QJsonObject &object, const Layout &fallback)
                 layout.uppercase[slot] = uppercase.toArray().at(slot).toBool();
     const auto alignToMargin = object.value("align_to_margin").toArray();
     const auto greyscale = object.value("greyscale").toArray();
+    const auto colors = object.value("colors").toArray();
     for (int slot = 0; slot < slotCount; ++slot) {
         auto options = layout.slotOptions(slot);
         if (slot < alignToMargin.size())
             options.alignToMargin = alignToMargin.at(slot).toBool(options.alignToMargin);
         if (slot < greyscale.size())
             options.greyscale = greyscale.at(slot).toBool(options.greyscale);
+        if (slot < colors.size())
+            options.color = color(colors.at(slot));
         layout.setSlotOptions(slot, options);
     }
     layout.progressBar = object.value("progress_bar").toBool(fallback.progressBar);
@@ -470,6 +480,194 @@ Selection select(const QJsonObject &preferences, bool phone)
     readSize(text, "footer_size", "footer_font_size", selection.layout.footerSize,
              selection.layout.footerEnabled);
     return selection;
+}
+
+namespace {
+const char *batteryStateValue(BatteryState state)
+{
+    switch (state) {
+    case BatteryState::Normal:
+        return "normal";
+    case BatteryState::Low:
+        return "low";
+    case BatteryState::Charging:
+        return "charging";
+    }
+    return "normal";
+}
+
+QVector<QColor> swatches(std::initializer_list<QRgb> values)
+{
+    QVector<QColor> result{ QColor() };
+    for (const auto value : values)
+        result.append(QColor(value));
+    return result;
+}
+} // namespace
+
+bool Colors::operator==(const Colors &other) const
+{
+    return headerBackground == other.headerBackground && headerText == other.headerText
+            && footerBackground == other.footerBackground && footerText == other.footerText
+            && battery == other.battery && lowBattery == other.lowBattery;
+}
+
+QString colorValue(const QColor &color)
+{
+    return color.isValid() ? color.name(QColor::HexRgb) : QString();
+}
+
+QColor color(const QJsonValue &value)
+{
+    const auto text = value.toString();
+    if (!text.startsWith(QLatin1Char('#')))
+        return {};
+    const QColor parsed(text);
+    return parsed.isValid() ? QColor(parsed.rgb()) : QColor();
+}
+
+QJsonObject toJson(const Colors &colors)
+{
+    QJsonObject battery;
+    for (const auto state : batteryStates) {
+        const auto &entry = colors.batteryColors(state);
+        battery[batteryStateValue(state)] = QJsonObject{ { "fill", colorValue(entry.fill) },
+                                                         { "outline", colorValue(entry.outline) } };
+    }
+    return QJsonObject{ { "header_background", colorValue(colors.headerBackground) },
+                        { "header_text", colorValue(colors.headerText) },
+                        { "footer_background", colorValue(colors.footerBackground) },
+                        { "footer_text", colorValue(colors.footerText) },
+                        { "battery", battery },
+                        { "low_battery", colors.lowBattery } };
+}
+
+Colors colorsFromJson(const QJsonObject &object)
+{
+    Colors colors;
+    colors.headerBackground = color(object.value("header_background"));
+    colors.headerText = color(object.value("header_text"));
+    colors.footerBackground = color(object.value("footer_background"));
+    colors.footerText = color(object.value("footer_text"));
+    const auto battery = object.value("battery").toObject();
+    for (const auto state : batteryStates) {
+        const auto entry = battery.value(batteryStateValue(state)).toObject();
+        colors.battery[std::size_t(state)] = { color(entry.value("fill")),
+                                               color(entry.value("outline")) };
+    }
+    const auto low = object.value("low_battery");
+    const double level = low.toDouble(-1);
+    if (low.isDouble() && level >= 0 && level <= 100 && level == int(level))
+        colors.lowBattery = int(level);
+    return colors;
+}
+
+Colors savedColors(const QJsonObject &preferences)
+{
+    return colorsFromJson(preferences.value(colorsKey).toObject());
+}
+
+BatteryState batteryState(int battery, bool charging, int lowBattery)
+{
+    if (charging)
+        return BatteryState::Charging;
+    return battery >= 0 && battery <= lowBattery ? BatteryState::Low : BatteryState::Normal;
+}
+
+QColor darkBackground(const QColor &color)
+{
+    if (!color.isValid())
+        return color;
+    // A quarter of full lightness keeps the hue visible on colour e-paper
+    // without glaring beside the dark page.
+    constexpr int deepest = 64;
+    const auto hsl = color.toHsl();
+    return QColor::fromHsl(hsl.hslHue(), hsl.hslSaturation(), qMin(hsl.lightness(), deepest))
+            .toRgb();
+}
+
+QColor darkInk(const QColor &color)
+{
+    if (!color.isValid())
+        return color;
+    // Greys and black follow the page's ink; colours keep their hue.
+    constexpr int grey = 48;
+    const auto hsl = color.toHsl();
+    if (hsl.hslSaturation() >= grey)
+        return color;
+    return QColor::fromHsl(hsl.hslHue(), hsl.hslSaturation(), 255 - hsl.lightness()).toRgb();
+}
+
+StripInks stripInks(const Layout &layout, const Colors &colors, bool footer, bool dark,
+                    const QColor &ink, const QColor &paper)
+{
+    const auto shown = [dark](const QColor &color, const QColor &fallback) {
+        return !color.isValid() ? fallback : dark ? darkInk(color) : color;
+    };
+    StripInks result;
+    const auto background = colors.background(footer);
+    result.paper = !background.isValid() ? paper : dark ? darkBackground(background) : background;
+    const auto text = shown(colors.text(footer), ink);
+    const int first = footer ? 3 : 0;
+    for (int slot = 0; slot < 3; ++slot)
+        result.inks[slot] = shown(layout.colors[first + slot], text);
+    return result;
+}
+
+BatteryColors batteryInks(const Colors &colors, const QColor &slotInk, int battery, bool charging,
+                          bool dark)
+{
+    const auto &normal = colors.batteryColors(BatteryState::Normal);
+    const auto &state = colors.batteryColors(batteryState(battery, charging, colors.lowBattery));
+    const auto chosen = [dark](const QColor &first, const QColor &second) {
+        const auto color = first.isValid() ? first : second;
+        return dark ? darkInk(color) : color;
+    };
+    BatteryColors result;
+    result.fill = chosen(state.fill, normal.fill);
+    if (!result.fill.isValid())
+        result.fill = slotInk;
+    result.outline = chosen(state.outline, normal.outline);
+    if (!result.outline.isValid())
+        result.outline = result.fill;
+    return result;
+}
+
+QVector<QColor> textSwatches()
+{
+    return swatches({ 0x000000, 0xffffff, 0x555555, 0xc62828, 0xef6c00, 0x2e7d32, 0x1565c0,
+                      0x6a1b9a, 0x795548 });
+}
+
+QVector<QColor> backgroundSwatches()
+{
+    return swatches({ 0x212121, 0xe0e0e0, 0xfff3c4, 0xfff176, 0xc8e6c9, 0xbbdefb, 0xf8bbd0,
+                      0xd1c4e9, 0xffccbc });
+}
+
+QVector<QColor> batterySwatches(BatteryState state)
+{
+    switch (state) {
+    case BatteryState::Normal:
+        return swatches({ 0x80ff00, 0x00ff00, 0x00d000, 0x00a000, 0x007000, 0x00ff80, 0x00c080 });
+    case BatteryState::Low:
+        return swatches({ 0xff0000, 0xd00000, 0xff4000, 0xff8000, 0xffc000, 0xff0080, 0xff00ff });
+    case BatteryState::Charging:
+        break;
+    }
+    // Saturated and far apart in hue, so each stays distinct on colour
+    // e-paper. Bright green first, as charging usually shows. Pale yellows
+    // wash out there; gold and amber keep the warm end.
+    return swatches(
+            { 0x00e000, 0x0050ff, 0x00a8ff, 0x00c8b4, 0x7a00ff, 0xff00aa, 0xff8c00, 0xe0b000 });
+}
+
+QVector<QColor> outlineSwatches(BatteryState state)
+{
+    // Black, then the state's own colours.
+    auto result = batterySwatches(state);
+    result.insert(1, QColor(Qt::black));
+    return result;
 }
 
 Content content(Field field, const Values &values, bool uppercase)

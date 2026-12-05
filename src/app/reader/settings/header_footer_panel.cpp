@@ -1,6 +1,7 @@
 #include "header_footer_panel.h"
 #include "settings_panel.h"
 #include "app/reader/views/reading_page.h"
+#include "ui/controls/color_choices.h"
 #include "ui/controls/icons.h"
 #include "ui/controls/options.h"
 #include "ui/controls/paging.h"
@@ -64,8 +65,9 @@ QFont valueFont()
 
 // The text and battery of one slot, elided to `bounds` and aligned in it.
 // Page counts keep the strip's half-width spaces while they fit.
-void paintValue(QPainter &painter, const QRect &bounds, const Content &content, const QColor &ink,
-                const QColor &paper, Qt::Alignment align, bool halfSpaces)
+void paintValue(QPainter &painter, const QRect &bounds, const Content &content,
+                const headerfooter::BatteryColors &battery, const QColor &paper,
+                Qt::Alignment align, bool halfSpaces)
 {
     const QFont font = painter.font();
     const qreal body = qRound(font.pixelSize() * .75);
@@ -107,7 +109,7 @@ void paintValue(QPainter &painter, const QRect &bounds, const Content &content, 
         ui::paintBattery(painter,
                          QRectF(x + textWidth + gap, bounds.y() + (bounds.height() - body) / 2.0,
                                 width, body),
-                         content.battery, content.charging, ink, paper);
+                         content.battery, content.charging, battery.fill, paper, battery.outline);
     }
     painter.restore();
 }
@@ -188,12 +190,16 @@ public:
         update();
     }
 
-    void setAppearance(int margin, bool grey)
+    // An invalid ink keeps the panel's own.
+    void setAppearance(int margin, bool grey, const QColor &ink,
+                       const headerfooter::Colors &batteryColors)
     {
-        if (margin == sideMargin && grey == greyscale)
+        if (margin == sideMargin && grey == greyscale && ink == slotInk && batteryColors == colors)
             return;
         sideMargin = margin;
         greyscale = grey;
+        slotInk = ink;
+        colors = batteryColors;
         update();
     }
 
@@ -202,7 +208,9 @@ protected:
     {
         QPainter painter(this);
         const bool pressed = isDown();
-        const auto ink = palette().color(pressed ? QPalette::Window : QPalette::WindowText);
+        const auto ink = pressed    ? palette().color(QPalette::Window)
+                : slotInk.isValid() ? slotInk
+                                    : palette().color(QPalette::WindowText);
         const auto paper = palette().color(pressed ? QPalette::WindowText : QPalette::Window);
         // The strip's own font and size, so Small, Medium and Large show as on the page.
         painter.setFont(ui::headerFooterFont(pixels));
@@ -244,13 +252,19 @@ protected:
         }
         painter.setPen(ink);
         painter.setOpacity(previewOpacity(showingBatterySample, greyscale));
-        paintValue(painter, bounds, content, ink, paper, align, headerfooter::pageCount(field));
+        const auto battery = pressed
+                ? headerfooter::BatteryColors{ ink, ink }
+                : headerfooter::batteryInks(colors, ink, content.battery, content.charging,
+                                            ui::darkTheme(this));
+        paintValue(painter, bounds, content, battery, paper, align, headerfooter::pageCount(field));
     }
 
 private:
     int slot;
     bool editable;
     bool greyscale = false;
+    QColor slotInk;
+    headerfooter::Colors colors;
     bool showingBatterySample = false;
     int sideMargin = -1;
     headerfooter::BarEdge progressBar = headerfooter::BarEdge::None;
@@ -299,11 +313,34 @@ void SlotMap::setBodyLayout(const ReadingPage::ReflowLayout &body)
 
 void SlotMap::updateSlotAppearance()
 {
+    const auto header = stripInks(false), footer = stripInks(true);
+    const auto shown = colorsShown ? colors : headerfooter::Colors{};
     for (int slot = 0; slot < headerfooter::slotCount; ++slot) {
         const int margin = slot % 3 == 0 ? bodyLayout.margins.left() : bodyLayout.margins.right();
-        cells[slot]->setAppearance(layout.alignToMargin[slot] ? margin : -1,
-                                   layout.greyscale[slot]);
+        const auto &inks = headerfooter::footerSlot(slot) ? footer : header;
+        cells[slot]->setAppearance(layout.alignToMargin[slot] ? margin : -1, layout.greyscale[slot],
+                                   colorsShown ? inks.inks[slot % 3] : QColor(), shown);
     }
+}
+
+headerfooter::StripInks SlotMap::stripInks(bool footer) const
+{
+    auto shownLayout = layout;
+    if (!colorsShown)
+        shownLayout.colors = {};
+    return headerfooter::stripInks(
+            shownLayout, colorsShown ? colors : headerfooter::Colors{}, footer, ui::darkTheme(this),
+            palette().color(QPalette::WindowText), ui::themeColors(this).overviewPaper);
+}
+
+void SlotMap::setColors(const headerfooter::Colors &next, bool shown)
+{
+    if (next == colors && shown == colorsShown)
+        return;
+    colors = next;
+    colorsShown = shown;
+    updateSlotAppearance();
+    update();
 }
 
 void SlotMap::setProgress(qreal fraction, const QVector<double> &chapterTicks)
@@ -387,9 +424,12 @@ void SlotMap::paintEvent(QPaintEvent *)
             : 0;
     const int header = topBar + (layout.header() ? headerStrip : 0);
     const int footer = bottomBar + (layout.footer() ? footerStrip : 0);
+    // A strip's background colour replaces its shading.
+    const auto headerPaper = stripInks(false).paper, footerPaper = stripInks(true).paper;
     const auto bandPaper = ui::themeColors(this).overviewPaper;
-    painter.fillRect(0, 0, width(), header, bandPaper);
-    painter.fillRect(0, height() - footer, width(), footer, bandPaper);
+    painter.fillRect(0, 0, width(), header, layout.header() ? headerPaper : bandPaper);
+    painter.fillRect(0, height() - footer, width(), footer,
+                     layout.footer() ? footerPaper : bandPaper);
     ui::paintEdges(painter, rect(), ui::Edges(Qt::TopEdge) | Qt::BottomEdge, ink, border);
     painter.setPen(QPen(ui::dividerColor(this), border, Qt::DotLine, Qt::FlatCap));
     if (header)
@@ -432,9 +472,11 @@ void SlotMap::paintEvent(QPaintEvent *)
         const bool atTop = bar == headerfooter::BarEdge::Top;
         const int edge = atTop ? border + int(metrics::reading::progressRuleEdge)
                                : height() - border - int(metrics::reading::progressRuleEdge);
+        const bool strip = atTop ? layout.header() : layout.footer();
         paintProgressBar(painter, 0, width(), edge, atTop, progress,
                          layout.progressTicks ? ticks : QVector<double>{},
-                         { ink, ui::themeColors(this).outline, bandPaper });
+                         { ink, ui::themeColors(this).outline,
+                           strip ? (atTop ? headerPaper : footerPaper) : bandPaper });
     }
 }
 
@@ -610,6 +652,11 @@ HeaderFooterView::HeaderFooterView(QWidget *parent) : ui::Panel(parent)
     fontButton->setObjectName("stripFontPicker");
     fontButton->setAccessibleName(strings::get("settings.header_footer_font"));
     fontButton->setRule(Qt::LeftEdge);
+    colorsButton = new ui::CellButton(ui::ControlIcon::Palette, heading);
+    colorsButton->setObjectName("headerFooterColors");
+    colorsButton->setAccessibleName(strings::get("header_footer.colors"));
+    colorsButton->setRule(Qt::LeftEdge);
+    colorsButton->hide();
     close = new ui::CellButton(ui::ControlIcon::Close, heading);
     close->setObjectName("headerFooterClose");
     close->setRule(Qt::LeftEdge);
@@ -633,10 +680,20 @@ HeaderFooterView::HeaderFooterView(QWidget *parent) : ui::Panel(parent)
     hide();
 }
 
+void HeaderFooterView::setColorsAvailable(bool available)
+{
+    if (colorsButton->isHidden() != available)
+        return;
+    colorsButton->setVisible(available);
+    if (isVisible())
+        resizeEvent(nullptr);
+}
+
 int HeaderFooterView::headingHeight(int width) const
 {
+    const int cells = colorsButton->isHidden() ? 2 : 3;
     const int titleWidth =
-            qMax(1, width - 2 * metrics::chrome::cellWidth - 2 * metrics::chrome::inset);
+            qMax(1, width - cells * metrics::chrome::cellWidth - 2 * metrics::chrome::inset);
     return qMax(int(metrics::chrome::actionHeight),
                 title->heightForWidth(titleWidth) + metrics::chrome::heavyRule);
 }
@@ -654,8 +711,11 @@ void HeaderFooterView::resizeEvent(QResizeEvent *)
     const int cell = metrics::chrome::cellWidth;
     const int controlsHeight = header - metrics::chrome::heavyRule;
     heading->setGeometry(0, 0, width(), header);
+    const int cells = colorsButton->isHidden() ? 2 : 3;
     title->setGeometry(metrics::chrome::inset, 0,
-                       qMax(1, width() - 2 * cell - 2 * metrics::chrome::inset), controlsHeight);
+                       qMax(1, width() - cells * cell - 2 * metrics::chrome::inset),
+                       controlsHeight);
+    colorsButton->setGeometry(width() - 3 * cell, 0, cell, controlsHeight);
     fontButton->setGeometry(width() - 2 * cell, 0, cell, controlsHeight);
     close->setGeometry(width() - cell, 0, cell, controlsHeight);
     // Lay out at the natural height before splitting on complete row boundaries.
@@ -683,6 +743,11 @@ void HeaderFooterView::resizeEvent(QResizeEvent *)
                        metrics::chrome::actionHeight);
     clip->setGeometry(0, header, width(), available);
     showPage(currentPage);
+    if (colorsPopup) {
+        colorsPopup->setGeometry(rect());
+        if (colorsPopup->isVisible())
+            colorsPopup->fitCard();
+    }
 }
 
 void HeaderFooterView::showPage(int page)
@@ -703,6 +768,292 @@ void HeaderFooterView::showPage(int page)
                           qMax(0, pager->y() - clip->geometry().bottom() - 1) });
 }
 
+// Both strips as the page draws them, in the chosen colours, with the
+// battery in the chosen state, and the three states side by side between
+// them. A disabled strip leaves its band empty.
+class HeaderFooterView::ColorsPreview final : public QWidget
+{
+public:
+    explicit ColorsPreview(QWidget *parent) : QWidget(parent)
+    {
+        setObjectName("headerFooterColorsPreview");
+        setAccessibleDescription(strings::get("reader.appearance_preview"));
+    }
+
+    void set(const Layout &next, const SlotContents &nextContents)
+    {
+        layout = next;
+        contents = nextContents;
+        setFixedHeight(band(false) + band(true) + batteryRow());
+        update();
+    }
+
+    void setColors(const headerfooter::Colors &next, headerfooter::BatteryState nextState)
+    {
+        colors = next;
+        state = nextState;
+        update();
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter painter(this);
+        const auto ink = palette().color(QPalette::WindowText);
+        const auto paper = palette().color(QPalette::Window);
+        const bool dark = ui::darkTheme(this);
+        painter.fillRect(rect(), paper);
+        for (const bool footer : { false, true }) {
+            const int height = band(footer);
+            if (!height)
+                continue;
+            const QRect strip(0, footer ? this->height() - height : 0, width(), height);
+            const auto inks = headerfooter::stripInks(layout, colors, footer, dark, ink, paper);
+            painter.fillRect(strip, inks.paper);
+            painter.setFont(ui::headerFooterFont(metrics::reading::textPixels(
+                    footer ? layout.footerSize : layout.headerSize, footer)));
+            const int side = metrics::reading::headerSide;
+            const QRect bounds = strip.adjusted(side, 0, -side, 0);
+            const int first = footer ? 3 : 0;
+            for (int column = 0; column < 3; ++column) {
+                const int slot = first + column;
+                const auto content = sample(slot);
+                const Qt::Alignment align = column == 0 ? Qt::AlignLeft
+                        : column == 2                   ? Qt::AlignRight
+                                                        : Qt::AlignHCenter;
+                const int third = bounds.width() / 3;
+                const QRect box = column == 1
+                        ? QRect(bounds.x() + third, bounds.y(), third, bounds.height())
+                        : bounds;
+                painter.save();
+                if (layout.greyscale[slot])
+                    painter.setOpacity(headerfooter::greyscaleOpacity);
+                painter.setPen(inks.inks[column]);
+                paintValue(painter, box, content,
+                           headerfooter::batteryInks(colors, inks.inks[column], content.battery,
+                                                     content.charging, dark),
+                           inks.paper, align, headerfooter::pageCount(layout.slotFields[slot]));
+                painter.restore();
+            }
+        }
+        // The battery in each state, so all three show at once.
+        const QRect row(0, band(false), width(), batteryRow());
+        painter.setFont(ui::headerFooterFont(headerFooterMetrics::valueText));
+        for (const auto each : headerfooter::batteryStates) {
+            const int index = int(each);
+            const QRect cell(row.x() + row.width() * index / 3, row.y(), row.width() / 3,
+                             row.height());
+            const auto content = batterySample(each, true);
+            painter.setPen(ink);
+            if (each != state)
+                painter.setOpacity(0.6);
+            paintValue(
+                    painter, cell, content,
+                    headerfooter::batteryInks(colors, ink, content.battery, content.charging, dark),
+                    paper, Qt::AlignHCenter, false);
+            painter.setOpacity(1);
+        }
+    }
+
+private:
+    int band(bool footer) const
+    {
+        const bool shown = footer ? layout.footer() : layout.header();
+        return shown
+                ? metrics::reading::stripHeight(footer ? layout.footerSize : layout.headerSize, 0)
+                : 0;
+    }
+
+    int batteryRow() const { return headerFooterMetrics::fieldRowHeight; }
+
+    Content batterySample(headerfooter::BatteryState shown, bool percent) const
+    {
+        Content content;
+        content.batteryIcon = true;
+        content.charging = shown == headerfooter::BatteryState::Charging;
+        content.battery = shown == headerfooter::BatteryState::Low ? colors.lowBattery
+                : content.charging                                 ? 50
+                                                                   : 80;
+        if (percent)
+            content.text = strings::percentage(content.battery);
+        return content;
+    }
+
+    // A battery field shows the chosen state; the rest show what they do now.
+    Content sample(int slot) const
+    {
+        const auto field = layout.slotFields[slot];
+        if (!headerfooter::batteryField(field))
+            return contents[slot];
+        auto content = batterySample(state, field != Field::Battery);
+        content.batteryIcon = field != Field::BatteryPercentOnly;
+        return content;
+    }
+
+    Layout layout;
+    SlotContents contents;
+    headerfooter::Colors colors;
+    headerfooter::BatteryState state = headerfooter::BatteryState::Normal;
+};
+
+bool HeaderFooterView::colorsOpen() const
+{
+    return colorsPopup && colorsPopup->isVisible();
+}
+
+void HeaderFooterView::buildColors()
+{
+    colorsPopup = new ui::ModalOverlay(this);
+    colorsPopup->setObjectName("headerFooterColorsPopup");
+    colorsPopup->setProperty("reader_standard_modal", true);
+    colorsPopup->setDimmed(true);
+    colorsPopup->dismissed = [this] { colorsPopup->hide(); };
+    auto *card = colorsPopup->card();
+    auto *rows = card->rows();
+    rows->setContentsMargins(metrics::control::border, metrics::notice::cardMargins.top(),
+                             metrics::control::border, metrics::control::border);
+    rows->setSpacing(0);
+    card->heading(strings::get("header_footer.colors"));
+    const auto section = [card, rows](const char *name, const QString &caption) {
+        auto *heading = new ui::ListHeader(card);
+        heading->setObjectName(name);
+        heading->setCaptions(caption.toUpper());
+        heading->setShaded(true);
+        heading->setFixedHeight(heading->sizeHint().height());
+        rows->addWidget(heading);
+    };
+    section("headerFooterColorsPreviewHeading", strings::get("reader.appearance_preview"));
+    colorsPreview = new ColorsPreview(card);
+    rows->addWidget(colorsPreview);
+    // A caption beside its control, inset as the card's other rows are, so
+    // the whole card fits one page on a six-inch screen.
+    const auto captioned = [card, rows](const QString &label) {
+        auto *row = new QWidget(card);
+        auto *layout = new QHBoxLayout(row);
+        layout->setContentsMargins(metrics::chrome::inset, 0, metrics::control::border, 0);
+        layout->setSpacing(0);
+        auto *caption = new ui::InterfaceLabel(label, row);
+        caption->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+        caption->setFixedWidth(headerFooterMetrics::colorCaptionWidth);
+        ui::readerStyle(caption, ui::styles::font(metrics::text::secondary));
+        layout->addWidget(caption);
+        rows->addWidget(row);
+        return layout;
+    };
+    const auto choices = [this, card, captioned](const char *name, const QString &label,
+                                                 const QVector<QColor> &swatches,
+                                                 std::function<void(const QColor &)> apply) {
+        auto *row = captioned(label);
+        auto *picker = new ui::ColorChoices(name, swatches, card);
+        row->addWidget(picker, 1);
+        picker->chosen = [this, apply](const QColor &color) {
+            apply(color);
+            showColors();
+        };
+        return picker;
+    };
+    const auto background = strings::get("header_footer.background");
+    const auto text = strings::get("header_footer.text_color");
+    section("headerFooterColorsHeader", strings::get("reader.header"));
+    headerBackground =
+            choices("headerColorsBackground", background, headerfooter::backgroundSwatches(),
+                    [this](const QColor &color) { draftColors.headerBackground = color; });
+    headerText = choices("headerColorsText", text, headerfooter::textSwatches(),
+                         [this](const QColor &color) { draftColors.headerText = color; });
+    section("headerFooterColorsFooter", strings::get("reader.footer"));
+    footerBackground =
+            choices("footerColorsBackground", background, headerfooter::backgroundSwatches(),
+                    [this](const QColor &color) { draftColors.footerBackground = color; });
+    footerText = choices("footerColorsText", text, headerfooter::textSwatches(),
+                         [this](const QColor &color) { draftColors.footerText = color; });
+    section("headerFooterColorsBattery", strings::get("header_footer.battery"));
+    // The state whose colours the two rows below choose.
+    ui::SegmentedRow stateRow(card, rows, "headerFooterBatteryState", {});
+    for (const auto state : headerfooter::batteryStates) {
+        const char *label = state == headerfooter::BatteryState::Normal
+                ? "header_footer.battery_normal"
+                : state == headerfooter::BatteryState::Low ? "header_footer.battery_low"
+                                                           : "header_footer.battery_charging";
+        auto *button = stateRow.add(QString("headerFooterBatteryState_%1").arg(int(state)),
+                                    strings::get(label));
+        batteryStateButtons.append(button);
+        connect(button, &QPushButton::clicked, this, [this, state] {
+            batteryState = state;
+            batteryFill->setColors(headerfooter::batterySwatches(state));
+            batteryOutline->setColors(headerfooter::outlineSwatches(state));
+            showColors();
+        });
+    }
+    const auto battery = [this](bool outline) {
+        auto &entry = draftColors.battery[std::size_t(batteryState)];
+        return outline ? &entry.outline : &entry.fill;
+    };
+    batteryFill = choices("batteryColorsFill", strings::get("header_footer.battery_fill"),
+                          headerfooter::batterySwatches(batteryState),
+                          [battery](const QColor &color) { *battery(false) = color; });
+    batteryOutline = choices("batteryColorsOutline", strings::get("header_footer.battery_outline"),
+                             headerfooter::outlineSwatches(batteryState),
+                             [battery](const QColor &color) { *battery(true) = color; });
+    auto *lowCaptioned = captioned(strings::get("header_footer.low_battery"));
+    auto *lowRows = new QVBoxLayout;
+    lowRows->setContentsMargins(0, 0, 0, 0);
+    lowCaptioned->addLayout(lowRows, 1);
+    ui::SegmentedRow lowRow(card, lowRows, "headerFooterLowBattery", {});
+    for (const int level : headerfooter::lowBatteryLevels) {
+        auto *button = lowRow.add(QString("headerFooterLowBattery_%1").arg(level),
+                                  strings::percentage(level));
+        button->setProperty("low_battery", level);
+        lowBatteryButtons.append(button);
+        connect(button, &QPushButton::clicked, this, [this, level] {
+            draftColors.lowBattery = level;
+            showColors();
+        });
+    }
+    auto *cancel = ui::makeModalButton(
+            card, { strings::get("common.cancel"), "headerFooterColorsCancel" }, false);
+    auto *apply = ui::makeModalButton(
+            card, { strings::get("common.done"), "headerFooterColorsDone" }, true);
+    card->adaptiveActions({ cancel, apply });
+    connect(cancel, &QPushButton::clicked, colorsPopup, &QWidget::hide);
+    connect(apply, &QPushButton::clicked, this, [this] {
+        colorsPopup->hide();
+        if (colorsChanged)
+            colorsChanged(draftColors);
+    });
+    colorsPopup->hide();
+}
+
+void HeaderFooterView::showColors()
+{
+    headerBackground->setSelected(draftColors.headerBackground);
+    headerText->setSelected(draftColors.headerText);
+    footerBackground->setSelected(draftColors.footerBackground);
+    footerText->setSelected(draftColors.footerText);
+    const auto &battery = draftColors.batteryColors(batteryState);
+    batteryFill->setSelected(battery.fill);
+    batteryOutline->setSelected(battery.outline);
+    for (auto *button : batteryStateButtons)
+        button->setChecked(button == batteryStateButtons[int(batteryState)]);
+    for (auto *button : lowBatteryButtons)
+        button->setChecked(button->property("low_battery").toInt() == draftColors.lowBattery);
+    colorsPreview->setColors(draftColors, batteryState);
+}
+
+void HeaderFooterView::openColors(const Layout &layout, const SlotContents &contents,
+                                  const headerfooter::Colors &colors)
+{
+    if (!colorsPopup)
+        buildColors();
+    draftColors = colors;
+    colorsPreview->set(layout, contents);
+    showColors();
+    colorsPopup->setGeometry(rect());
+    colorsPopup->fitCard();
+    colorsPopup->show();
+    colorsPopup->raise();
+    colorsPopup->setFocus();
+}
+
 class FieldChooser::SlotOptionsPreview final : public QWidget
 {
 public:
@@ -720,10 +1071,12 @@ public:
         refresh();
     }
 
-    void setOptions(bool useUppercase, bool useGreyscale)
+    // An invalid colour uses the panel's ink.
+    void setOptions(bool useUppercase, bool useGreyscale, const QColor &useColor = {})
     {
         uppercase = useUppercase;
         greyscale = useGreyscale;
+        color = useColor;
         refresh();
     }
 
@@ -731,7 +1084,7 @@ protected:
     void paintEvent(QPaintEvent *) override
     {
         QPainter painter(this);
-        painter.setPen(palette().color(QPalette::WindowText));
+        painter.setPen(color.isValid() ? color : palette().color(QPalette::WindowText));
         if (greyscale)
             painter.setOpacity(headerfooter::greyscaleOpacity);
         const auto font = ui::headerFooterFont(pixels);
@@ -755,6 +1108,7 @@ private:
     int pixels = headerFooterMetrics::valueText;
     bool uppercase = false;
     bool greyscale = false;
+    QColor color;
 };
 
 FieldChooser::FieldChooser(QWidget *parent) : ui::Panel(parent)
@@ -816,11 +1170,30 @@ FieldChooser::FieldChooser(QWidget *parent) : ui::Panel(parent)
                             strings::get("header_footer.greyscale_description"), false);
     for (auto *option : { uppercase, greyscale, alignToMargin })
         rows->addWidget(option);
+    // The slot's own colour, on colour displays only.
+    // Captioned as the Colors card's rows are.
+    colorRow = new QWidget(card);
+    colorRow->setObjectName("headerFooterSlotColorRow");
+    auto *colorRows = new QHBoxLayout(colorRow);
+    colorRows->setContentsMargins(metrics::chrome::inset, 0, metrics::control::border, 0);
+    colorRows->setSpacing(0);
+    auto *colorCaption = new ui::InterfaceLabel(strings::get("header_footer.color"), colorRow);
+    colorCaption->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    colorCaption->setFixedWidth(headerFooterMetrics::colorCaptionWidth);
+    ui::readerStyle(colorCaption, ui::styles::font(metrics::text::secondary));
+    colorRows->addWidget(colorCaption);
+    colorChoices =
+            new ui::ColorChoices("headerFooterSlotColor", headerfooter::textSwatches(), colorRow);
+    colorRows->addWidget(colorChoices, 1);
+    rows->addWidget(colorRow);
+    colorRow->hide();
     const auto refreshPreview = [this] {
-        optionsPreview->setOptions(uppercase->isChecked(), greyscale->isChecked());
+        optionsPreview->setOptions(uppercase->isChecked(), greyscale->isChecked(),
+                                   colorDisplay ? colorChoices->selectedColor() : QColor());
     };
     connect(uppercase, &QCheckBox::toggled, optionsPreview, refreshPreview);
     connect(greyscale, &QCheckBox::toggled, optionsPreview, refreshPreview);
+    colorChoices->chosen = [refreshPreview](const QColor &) { refreshPreview(); };
     auto *cancel = ui::makeModalButton(
             card, { strings::get("common.cancel"), "headerFooterOptionsCancel" }, false);
     auto *apply = ui::makeModalButton(
@@ -832,13 +1205,17 @@ FieldChooser::FieldChooser(QWidget *parent) : ui::Panel(parent)
         if (optionsChanged)
             optionsChanged({ uppercase->isChecked(),
                              alignToMargin->isEnabled() && alignToMargin->isChecked(),
-                             greyscale->isChecked() });
+                             greyscale->isChecked(),
+                             // Without colour the saved colour stays for a colour display.
+                             colorDisplay ? colorChoices->selectedColor() : slotOptions.color });
     });
     connect(optionsButton, &QPushButton::clicked, this, [this, refreshPreview] {
         uppercase->setChecked(slotOptions.uppercase);
         alignToMargin->setEnabled(currentSlot % 3 != 1);
         alignToMargin->setChecked(slotOptions.alignToMargin);
         greyscale->setChecked(slotOptions.greyscale);
+        colorChoices->setSelected(slotOptions.color);
+        colorRow->setVisible(colorDisplay);
         refreshPreview();
         optionsPopup->fitCard();
         optionsPopup->show();

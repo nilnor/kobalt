@@ -1,6 +1,8 @@
 #pragma once
+#include <QColor>
 #include <QJsonObject>
 #include <QString>
+#include <QVector>
 #include <array>
 
 namespace kobalt::headerfooter {
@@ -100,6 +102,8 @@ struct SlotOptions
     bool uppercase = false;
     bool alignToMargin = false;
     bool greyscale = false;
+    // Drawn only on colour displays. Invalid uses the strip's text colour.
+    QColor color;
 };
 
 // Resolved slot configuration and independent text sizes.
@@ -113,6 +117,7 @@ struct Layout
     std::array<bool, slotCount> uppercase{ { true, true, true, true, true, true } };
     std::array<bool, slotCount> alignToMargin{};
     std::array<bool, slotCount> greyscale{};
+    std::array<QColor, slotCount> colors{};
     SlotOptions slotOptions(int slot) const;
     void setSlotOptions(int slot, SlotOptions options);
     bool progressBar = true;
@@ -178,6 +183,88 @@ Selection select(const QJsonObject &preferences, bool phone = false);
 Layout legacyLayout(const QJsonObject &preferences);
 // The custom layout, or `fallback` when none is saved.
 Layout customLayout(const QJsonObject &preferences, const Layout &fallback);
+
+// The battery's colours by state. Low applies at or below the low level
+// while not charging, and charging applies at any level.
+enum class BatteryState { Normal, Low, Charging };
+inline constexpr BatteryState batteryStates[] = { BatteryState::Normal, BatteryState::Low,
+                                                  BatteryState::Charging };
+
+struct BatteryColors
+{
+    // Invalid falls back: a low or charging colour to the normal one, the
+    // normal fill to the slot's text colour and an outline to the fill.
+    QColor fill, outline;
+
+    bool operator==(const BatteryColors &other) const
+    {
+        return fill == other.fill && outline == other.outline;
+    }
+
+    bool operator!=(const BatteryColors &other) const { return !(*this == other); }
+};
+
+// Colours for both strips and the battery. They apply to every book and
+// preset, and draw only on colour displays. An invalid colour is none: the
+// reader's own paper or ink.
+struct Colors
+{
+    QColor headerBackground, headerText, footerBackground, footerText;
+    std::array<BatteryColors, 3> battery{};
+    int lowBattery = batteryWarningBelow;
+
+    QColor background(bool footer) const { return footer ? footerBackground : headerBackground; }
+
+    QColor text(bool footer) const { return footer ? footerText : headerText; }
+
+    const BatteryColors &batteryColors(BatteryState state) const
+    {
+        return battery[std::size_t(state)];
+    }
+
+    bool operator==(const Colors &other) const;
+
+    bool operator!=(const Colors &other) const { return !(*this == other); }
+};
+
+inline constexpr auto colorsKey = "header_footer_colors";
+QJsonObject toJson(const Colors &colors);
+// Missing, unknown or invalid values are none.
+Colors colorsFromJson(const QJsonObject &object);
+Colors savedColors(const QJsonObject &preferences);
+// A saved colour: #rrggbb, or empty for none.
+QString colorValue(const QColor &color);
+QColor color(const QJsonValue &value);
+
+BatteryState batteryState(int battery, bool charging, int lowBattery);
+
+// Dark mode keeps hues but swaps the page's colours: a background becomes a
+// deep shade of itself, and a grey or black ink becomes its light opposite,
+// as the reader's own ink does. Coloured inks stay as they are.
+QColor darkBackground(const QColor &color);
+QColor darkInk(const QColor &color);
+
+// The resolved colours of one strip. `ink` and `paper` are the reader's own.
+struct StripInks
+{
+    QColor paper;
+    std::array<QColor, 3> inks;
+};
+
+StripInks stripInks(const Layout &layout, const Colors &colors, bool footer, bool dark,
+                    const QColor &ink, const QColor &paper);
+// The fill and outline of a battery drawn in a slot with `slotInk`.
+BatteryColors batteryInks(const Colors &colors, const QColor &slotInk, int battery, bool charging,
+                          bool dark);
+
+// The choices the colour pickers offer. The first is none. They suit colour
+// e-paper, which mutes colours and shows little colour in thin lines.
+QVector<QColor> textSwatches();
+QVector<QColor> backgroundSwatches();
+QVector<QColor> batterySwatches(BatteryState state);
+QVector<QColor> outlineSwatches(BatteryState state);
+// The low battery levels the picker offers.
+inline constexpr int lowBatteryLevels[] = { 10, 15, 20, 25, 30 };
 
 // What the reader knows about the book and the device. Pages count from 1.
 // A negative estimate has no time to show. `learningPace` marks an estimate

@@ -120,9 +120,11 @@ int contentWidth(const QFont &font, Field field, const Content &content, bool sl
     return textWidth(textFont, field, content.text) + iconWidth(font, content);
 }
 
-// Draws one slot within `bounds`, eliding its text when it does not fit.
+// Draws one slot within `bounds`, eliding its text when it does not fit. The
+// text uses the painter's pen; the battery uses `battery`.
 void paintContent(QPainter &painter, const QRect &bounds, Field field, const Content &content,
-                  Qt::Alignment align, const QColor &ink, const QColor &paper, bool sleeping)
+                  Qt::Alignment align, const QColor &ink, const QColor &paper,
+                  const headerfooter::BatteryColors &battery, bool sleeping)
 {
     if (sleeping && field == Field::Time) {
         const int size = qMin(painter.font().pixelSize(), qMin(bounds.width(), bounds.height()));
@@ -178,7 +180,7 @@ void paintContent(QPainter &painter, const QRect &bounds, Field field, const Con
                                 height * int(metrics::panel::batteryBodyWidth)
                                         / int(metrics::panel::batteryBodyHeight),
                                 height),
-                         content.battery, content.charging, ink, paper);
+                         content.battery, content.charging, battery.fill, paper, battery.outline);
     }
     painter.restore();
 }
@@ -217,7 +219,59 @@ ReadingPage::SlotAppearance ReadingPage::stripAppearance(bool footer) const
     return SlotAppearance{ { chrome.greyscale[first], chrome.greyscale[first + 1],
                              chrome.greyscale[first + 2] },
                            slotInset(first),
-                           slotInset(first + 2) };
+                           slotInset(first + 2),
+                           shownSlotColors(footer),
+                           shownColors() };
+}
+
+headerfooter::Colors ReadingPage::shownColors() const
+{
+    return coloured() ? stripColors : headerfooter::Colors{};
+}
+
+std::array<QColor, 3> ReadingPage::shownSlotColors(bool footer) const
+{
+    if (!coloured())
+        return {};
+    const int first = footer ? 3 : 0;
+    return { chrome.colors[first], chrome.colors[first + 1], chrome.colors[first + 2] };
+}
+
+headerfooter::StripInks ReadingPage::stripInks(bool footer) const
+{
+    auto layout = chrome;
+    if (!coloured())
+        layout.colors = {};
+    return headerfooter::stripInks(layout, shownColors(), footer, ui::darkTheme(this),
+                                   palette().color(QPalette::WindowText), pagePaper());
+}
+
+bool ReadingPage::stripsHaveColour() const
+{
+    if (!coloured())
+        return false;
+    const auto shows = [this](bool footer) {
+        if (stripsBlank || !(footer ? showFooter() : showHeader()))
+            return false;
+        const auto inks = stripInks(footer);
+        const auto colour = [](const QColor &color) { return hasVisibleColor(color.rgb()); };
+        if (colour(inks.paper) || std::any_of(inks.inks.cbegin(), inks.inks.cend(), colour))
+            return true;
+        // A coloured battery shows in a slot that holds one.
+        const int first = footer ? 3 : 0;
+        for (int slot = 0; slot < 3; ++slot) {
+            const auto &content = slotContents[first + slot];
+            if (content.batteryIcon) {
+                const auto battery =
+                        headerfooter::batteryInks(stripColors, inks.inks[slot], content.battery,
+                                                  content.charging, ui::darkTheme(this));
+                if (colour(battery.fill) || colour(battery.outline))
+                    return true;
+            }
+        }
+        return false;
+    };
+    return shows(false) || shows(true);
 }
 
 int ReadingPage::headerRightWidth() const
@@ -635,8 +689,9 @@ void ReadingPage::setSavedHighlights(const QVector<HighlightGeometry> &groups)
             "reader_annotation_repairs",
             QVariant::fromValue(window()->property("reader_annotation_repairs").value<QRegion>()
                                 | (previousColor | annotationColorRegion).translated(offset)));
-    kobalt::platform::setPageRefreshColour(
-            window(), !annotationColorRegion.isEmpty() || pageHasColour(image));
+    kobalt::platform::setPageRefreshColour(window(),
+                                           !annotationColorRegion.isEmpty() || pageHasColour(image)
+                                                   || stripsHaveColour());
     damageAnnotations(dirty);
 }
 
@@ -920,7 +975,7 @@ void ReadingPage::refreshContent(bool reading, bool now, PageTurnRefreshStrength
     const platform::PageRefreshContent pageContent{
         (oldRegions.colour | newRegions.colour).translated(pageOffset),
         (oldRegions.mono | newRegions.mono).translated(pageOffset),
-        !annotationColorRegion.isEmpty() || pageHasColour(image)
+        !annotationColorRegion.isEmpty() || pageHasColour(image) || stripsHaveColour()
     };
     const bool fullUpdate = einkPreview
             && (platform::screenCleanupPending(screen)
@@ -1565,12 +1620,18 @@ void ReadingPage::paintSlots(QPainter &painter, const QRect &bounds, bool footer
         leftRoom = shared * widths[0] / (widths[0] + widths[2]);
         rightRoom = shared - leftRoom;
     }
-    const auto ink = palette().color(QPalette::WindowText), paper = pagePaper();
+    const auto inks = stripInks(footer);
+    const bool dark = ui::darkTheme(this);
     const auto drawSlot = [&](int slot, const QRect &box, Qt::Alignment align) {
         painter.save();
         if (chrome.greyscale[slot])
             painter.setOpacity(painter.opacity() * headerfooter::greyscaleOpacity);
-        paintContent(painter, box, chrome.slotFields[slot], slotContents[slot], align, ink, paper,
+        const auto &ink = inks.inks[slot - first];
+        const auto &content = slotContents[slot];
+        painter.setPen(ink);
+        paintContent(painter, box, chrome.slotFields[slot], content, align, ink, inks.paper,
+                     headerfooter::batteryInks(shownColors(), ink, content.battery,
+                                               content.charging, dark),
                      sleeping);
         painter.restore();
     };
@@ -1588,8 +1649,12 @@ void ReadingPage::paintHeader(QPainter &painter, bool sleeping) const
     QFont font = painter.font();
     font.setPixelSize(headerTextPixels());
     painter.setFont(font);
-    if (showHeader())
+    if (showHeader()) {
+        // A background fills the whole strip, the progress bar's room included.
+        if (shownColors().headerBackground.isValid())
+            painter.fillRect(0, 0, width(), topHeight(), stripInks(false).paper);
         paintSlots(painter, headerTextRect(), false, sleeping);
+    }
     if (progressAtTop())
         paintBar(painter, metrics::reading::progressRuleEdge, true);
     if (panelBelowHeader)
@@ -1600,6 +1665,8 @@ void ReadingPage::paintHeader(QPainter &painter, bool sleeping) const
 void ReadingPage::paintFooter(QPainter &painter, bool sleeping) const
 {
     if (showFooter()) {
+        if (shownColors().footerBackground.isValid())
+            painter.fillRect(0, 0, width(), bottomHeight(), stripInks(true).paper);
         QFont font = painter.font();
         font.setPixelSize(footerTextPixels());
         painter.setFont(font);
@@ -1641,9 +1708,11 @@ void paintProgressBar(QPainter &painter, int left, int span, int edge, bool atTo
 
 void ReadingPage::paintBar(QPainter &painter, int edge, bool atTop) const
 {
-    paintProgressBar(
-            painter, 0, width(), edge, atTop, progressFraction, shownTicks(),
-            { palette().color(QPalette::WindowText), ui::themeColors(this).outline, pagePaper() });
+    // Ticks cut through to the strip's own background.
+    const bool coloured = atTop ? showHeader() : showFooter();
+    paintProgressBar(painter, 0, width(), edge, atTop, progressFraction, shownTicks(),
+                     { palette().color(QPalette::WindowText), ui::themeColors(this).outline,
+                       coloured ? stripInks(!atTop).paper : pagePaper() });
 }
 
 void ReadingPage::updatePointer()

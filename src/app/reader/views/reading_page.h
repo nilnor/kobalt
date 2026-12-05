@@ -87,6 +87,13 @@ public:
     qreal progressFraction = 0;
     // Chapter starts on the progress bar, from 0 to 1.
     QVector<double> progressTicks;
+    // The strip and battery colours, and the slot colours in `chrome`. They
+    // draw only while `colorDisplay` answers true; it is asked on each
+    // render, so a host whose panel changes stops drawing them at once.
+    headerfooter::Colors stripColors;
+    std::function<bool()> colorDisplay;
+    // True when a shown strip draws in colour, so a refresh must show colour.
+    bool stripsHaveColour() const;
 
     bool showHeader() const { return chrome.header(); }
 
@@ -235,7 +242,9 @@ private:
     int animationTurnDirection = 0, animationStep = -1;
     // Text weight and family changes draw the strips again.
     using Slots = std::array<headerfooter::Content, 3>;
-    using SlotAppearance = std::tuple<std::array<bool, 3>, int, int>;
+    // Greyscale, margin insets, then the shown slot and strip colours.
+    using SlotAppearance =
+            std::tuple<std::array<bool, 3>, int, int, std::array<QColor, 3>, headerfooter::Colors>;
     using HeaderState =
             std::tuple<Slots, std::array<headerfooter::Field, 3>, SlotAppearance, bool, bool, qreal,
                        QVector<double>, bool, int, int, qint64, int, QString>;
@@ -245,6 +254,13 @@ private:
     Slots stripSlots(bool footer) const;
     std::array<headerfooter::Field, 3> stripFields(bool footer) const;
     SlotAppearance stripAppearance(bool footer) const;
+
+    // The colours in force: none without a colour display.
+    bool coloured() const { return colorDisplay && colorDisplay(); }
+
+    headerfooter::Colors shownColors() const;
+    std::array<QColor, 3> shownSlotColors(bool footer) const;
+    headerfooter::StripInks stripInks(bool footer) const;
     int slotInset(int slot) const;
     void paintSlots(QPainter &painter, const QRect &bounds, bool footer,
                     bool sleeping = false) const;
