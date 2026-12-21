@@ -28,6 +28,18 @@ void ScreenshotTests::percentageFormat()
     checkPercentageFormat(preset, dark, true);
 }
 
+void ScreenshotTests::headerFooterColors_data()
+{
+    screenshotVariants();
+}
+
+void ScreenshotTests::headerFooterColors()
+{
+    QFETCH(int, preset);
+    QFETCH(bool, dark);
+    checkHeaderFooterColors(preset, dark);
+}
+
 void ScreenshotTests::headerFooterSizes_data()
 {
     screenshotVariants();

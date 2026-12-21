@@ -55,7 +55,7 @@ bool Layout::footer() const
 
 SlotOptions Layout::slotOptions(int slot) const
 {
-    return { uppercase[slot], alignToMargin[slot], greyscale[slot] };
+    return { uppercase[slot], alignToMargin[slot], greyscale[slot], colors[slot] };
 }
 
 void Layout::setSlotOptions(int slot, SlotOptions options)
@@ -63,6 +63,7 @@ void Layout::setSlotOptions(int slot, SlotOptions options)
     uppercase[slot] = options.uppercase;
     alignToMargin[slot] = slot % 3 != 1 && options.alignToMargin;
     greyscale[slot] = options.greyscale;
+    colors[slot] = options.color ? (options.color | 0xff000000u) : noColor;
 }
 
 bool Layout::operator==(const Layout &other) const
@@ -71,8 +72,9 @@ bool Layout::operator==(const Layout &other) const
             && stripPadding == other.stripPadding && footerSize == other.footerSize
             && headerEnabled == other.headerEnabled && footerEnabled == other.footerEnabled
             && uppercase == other.uppercase && alignToMargin == other.alignToMargin
-            && greyscale == other.greyscale && progressBar == other.progressBar
-            && progressBarTop == other.progressBarTop && progressTicks == other.progressTicks;
+            && greyscale == other.greyscale && colors == other.colors
+            && progressBar == other.progressBar && progressBarTop == other.progressBarTop
+            && progressTicks == other.progressTicks;
 }
 
 Layout presetLayout(Preset preset)
@@ -216,6 +218,11 @@ QJsonObject toJson(const Layout &layout)
             flags.append(value);
         object[entry.first] = flags;
     }
+    // Optional. Older builds ignore it and may drop it when they save.
+    QJsonArray colors;
+    for (const auto value : layout.colors)
+        colors.append(colorValue(value));
+    object["colors"] = colors;
     object["progress_bar"] = layout.progressBar;
     // Optional. Older builds ignore it and draw the bar at the bottom.
     object["progress_bar_position"] = QString::fromLatin1(layout.progressBarTop ? "top" : "bottom");
@@ -246,12 +253,15 @@ Layout fromJson(const QJsonObject &object, const Layout &fallback)
                 layout.uppercase[slot] = uppercase.toArray().at(slot).toBool();
     const auto alignToMargin = object.value("align_to_margin").toArray();
     const auto greyscale = object.value("greyscale").toArray();
+    const auto colors = object.value("colors").toArray();
     for (int slot = 0; slot < slotCount; ++slot) {
         auto options = layout.slotOptions(slot);
         if (slot < alignToMargin.size())
             options.alignToMargin = alignToMargin.at(slot).toBool(options.alignToMargin);
         if (slot < greyscale.size())
             options.greyscale = greyscale.at(slot).toBool(options.greyscale);
+        if (slot < colors.size())
+            options.color = color(colors.at(slot));
         layout.setSlotOptions(slot, options);
     }
     layout.progressBar = object.value("progress_bar").toBool(fallback.progressBar);
@@ -351,5 +361,136 @@ Selection select(const QJsonObject &preferences, bool phone)
     readSize(text, "footer_size", "footer_font_size", selection.layout.footerSize,
              selection.layout.footerEnabled);
     return selection;
+}
+
+namespace {
+const char *batteryStateValue(BatteryState state)
+{
+    switch (state) {
+    case BatteryState::Normal:
+        return "normal";
+    case BatteryState::Low:
+        return "low";
+    case BatteryState::Charging:
+        return "charging";
+    }
+    return "normal";
+}
+
+QVector<Rgb> swatches(std::initializer_list<Rgb> values)
+{
+    QVector<Rgb> result{ noColor };
+    for (const auto value : values)
+        result.append(value | 0xff000000u);
+    return result;
+}
+} // namespace
+
+bool Colors::operator==(const Colors &other) const
+{
+    return headerBackground == other.headerBackground && headerText == other.headerText
+            && footerBackground == other.footerBackground && footerText == other.footerText
+            && battery == other.battery && lowBattery == other.lowBattery;
+}
+
+QString colorValue(Rgb color)
+{
+    return color ? QStringLiteral("#%1").arg(color & 0xffffffu, 6, 16, QLatin1Char('0'))
+                 : QString();
+}
+
+Rgb color(const QJsonValue &value)
+{
+    const auto text = value.toString();
+    if (text.size() != 7 || !text.startsWith(QLatin1Char('#')))
+        return noColor;
+    bool ok = false;
+    const auto rgb = text.mid(1).toUInt(&ok, 16);
+    return ok ? Rgb(rgb | 0xff000000u) : noColor;
+}
+
+QJsonObject toJson(const Colors &colors)
+{
+    QJsonObject battery;
+    for (const auto state : batteryStates) {
+        const auto &entry = colors.batteryColors(state);
+        battery[batteryStateValue(state)] = QJsonObject{ { "fill", colorValue(entry.fill) },
+                                                         { "outline", colorValue(entry.outline) } };
+    }
+    return QJsonObject{ { "header_background", colorValue(colors.headerBackground) },
+                        { "header_text", colorValue(colors.headerText) },
+                        { "footer_background", colorValue(colors.footerBackground) },
+                        { "footer_text", colorValue(colors.footerText) },
+                        { "battery", battery },
+                        { "low_battery", colors.lowBattery } };
+}
+
+Colors colorsFromJson(const QJsonObject &object)
+{
+    Colors colors;
+    colors.headerBackground = color(object.value("header_background"));
+    colors.headerText = color(object.value("header_text"));
+    colors.footerBackground = color(object.value("footer_background"));
+    colors.footerText = color(object.value("footer_text"));
+    const auto battery = object.value("battery").toObject();
+    for (const auto state : batteryStates) {
+        const auto entry = battery.value(batteryStateValue(state)).toObject();
+        colors.battery[std::size_t(state)] = { color(entry.value("fill")),
+                                               color(entry.value("outline")) };
+    }
+    const auto low = object.value("low_battery");
+    const double level = low.toDouble(-1);
+    if (low.isDouble() && level >= 0 && level <= 100 && level == int(level))
+        colors.lowBattery = int(level);
+    return colors;
+}
+
+Colors savedColors(const QJsonObject &preferences)
+{
+    return colorsFromJson(preferences.value(colorsKey).toObject());
+}
+
+BatteryState batteryState(int battery, bool charging, int lowBattery)
+{
+    if (charging)
+        return BatteryState::Charging;
+    return battery >= 0 && battery <= lowBattery ? BatteryState::Low : BatteryState::Normal;
+}
+
+QVector<Rgb> textSwatches()
+{
+    return swatches({ 0x000000, 0xffffff, 0x555555, 0xc62828, 0xef6c00, 0x2e7d32, 0x1565c0,
+                      0x6a1b9a, 0x795548 });
+}
+
+QVector<Rgb> backgroundSwatches()
+{
+    return swatches({ 0x212121, 0xe0e0e0, 0xfff3c4, 0xfff176, 0xc8e6c9, 0xbbdefb, 0xf8bbd0,
+                      0xd1c4e9, 0xffccbc });
+}
+
+QVector<Rgb> batterySwatches(BatteryState state)
+{
+    switch (state) {
+    case BatteryState::Normal:
+        return swatches({ 0x80ff00, 0x00ff00, 0x00d000, 0x00a000, 0x007000, 0x00ff80, 0x00c080 });
+    case BatteryState::Low:
+        return swatches({ 0xff0000, 0xd00000, 0xff4000, 0xff8000, 0xffc000, 0xff0080, 0xff00ff });
+    case BatteryState::Charging:
+        break;
+    }
+    // Saturated and far apart in hue, so each stays distinct on colour
+    // e-paper. Bright green first, as charging usually shows. Pale yellows
+    // wash out there; gold and amber keep the warm end.
+    return swatches(
+            { 0x00e000, 0x0050ff, 0x00a8ff, 0x00c8b4, 0x7a00ff, 0xff00aa, 0xff8c00, 0xe0b000 });
+}
+
+QVector<Rgb> outlineSwatches(BatteryState state)
+{
+    // Black, then the state's own colours.
+    auto result = batterySwatches(state);
+    result.insert(1, Rgb(0xff000000u));
+    return result;
 }
 } // namespace kobalt::headerfooter

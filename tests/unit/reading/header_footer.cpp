@@ -1,4 +1,5 @@
 #include "reading/header_footer.h"
+#include "render/header_footer_colors.h"
 #include "settings/preferences.h"
 #include "support/reading_density.h"
 #include "reading/remaining_time.h"
@@ -7,6 +8,7 @@
 #include "support/percentage_text.h"
 #include "check.h"
 
+#include <QJsonArray>
 #include <QLocale>
 #include <algorithm>
 #include <iterator>
@@ -23,13 +25,72 @@ int main()
     require(!standard.slotOptions(0).alignToMargin && !standard.slotOptions(0).greyscale,
             "New slot options must be off in existing presets");
     auto styled = standard;
-    styled.setSlotOptions(0, { true, true, true });
-    styled.setSlotOptions(1, { false, true, true });
+    styled.setSlotOptions(0, { true, true, true, noColor });
+    styled.setSlotOptions(1, { false, true, true, noColor });
     require(styled.slotOptions(0).alignToMargin && styled.slotOptions(0).greyscale
                     && !styled.slotOptions(1).alignToMargin && styled.slotOptions(1).greyscale
                     && !styled.slotOptions(2).greyscale
                     && fromJson(toJson(styled), standard) == styled,
             "Slot options are independent and only side slots align to margins");
+    // Slot colours belong to the layout; the strip and battery colours do not.
+    require(!standard.slotOptions(0).color, "Presets must not colour their slots");
+    auto coloured = standard;
+    coloured.setSlotOptions(5, { false, false, false, 0xffc62828 });
+    require(coloured.colors[5] == 0xffc62828 && coloured != standard
+                    && fromJson(toJson(coloured), standard) == coloured
+                    && !fromJson(toJson(standard), coloured).colors[5],
+            "Slot colours did not round trip or clear");
+    auto badColor = toJson(coloured);
+    badColor["colors"] = QJsonArray{ "red", 7, "#zzzzzz", "", "#00FF00" };
+    const auto parsedColors = fromJson(badColor, standard).colors;
+    require(!parsedColors[0] && !parsedColors[1] && !parsedColors[2]
+                    && parsedColors[4] == 0xff00ff00 && !parsedColors[5],
+            "Saved slot colours accepted something other than #rrggbb");
+    require(savedColors({}) == Colors{} && savedColors({}).lowBattery == batteryWarningBelow,
+            "Missing colours are not none");
+    Colors strips;
+    strips.headerBackground = 0xffbbdefb;
+    strips.footerText = 0xff1565c0;
+    strips.battery[std::size_t(BatteryState::Normal)] = { 0xff007000, noColor };
+    strips.battery[std::size_t(BatteryState::Low)] = { 0xffffc000, 0xff000000 };
+    strips.lowBattery = 15;
+    require(colorsFromJson(toJson(strips)) == strips, "Strip colours did not round trip");
+    auto badLevel = toJson(strips);
+    badLevel["low_battery"] = 101;
+    require(colorsFromJson(badLevel).lowBattery == batteryWarningBelow,
+            "An invalid low battery level was kept");
+    require(batteryState(15, false, 15) == BatteryState::Low
+                    && batteryState(16, false, 15) == BatteryState::Normal
+                    && batteryState(5, true, 15) == BatteryState::Charging
+                    && batteryState(-1, false, 15) == BatteryState::Normal,
+            "Battery states do not match the low level");
+    const QColor ink(Qt::black), paper(Qt::white);
+    const auto header = stripInks(coloured, strips, false, false, ink, paper);
+    const auto footer = stripInks(coloured, strips, true, false, ink, paper);
+    require(header.paper == QColor("#bbdefb") && header.inks[0] == ink && footer.paper == paper
+                    && footer.inks[0] == QColor("#1565c0") && footer.inks[2] == QColor("#c62828"),
+            "Strip inks do not prefer the slot colour, then the strip's, then the reader's");
+    const auto dark =
+            stripInks(coloured, strips, false, true, QColor(Qt::white), QColor(Qt::black));
+    require(dark.paper.lightness() <= 64 && qAbs(dark.paper.hue() - QColor("#bbdefb").hue()) <= 3,
+            "Dark mode did not deepen the background");
+    require(darkInk(QColor(Qt::black)) == QColor(Qt::white)
+                    && darkInk(QColor("#c62828")) == QColor("#c62828"),
+            "Dark mode did not swap grey ink and keep coloured ink");
+    const auto normal = batteryInks(strips, ink, 80, false, false);
+    const auto low = batteryInks(strips, ink, 10, false, false);
+    const auto charging = batteryInks(strips, ink, 10, true, false);
+    require(normal.fill == QColor("#007000") && normal.outline == normal.fill
+                    && low.fill == QColor("#ffc000") && low.outline == QColor(Qt::black)
+                    && charging.fill == QColor("#007000") && charging.outline == charging.fill,
+            "Battery colours do not fall back from the state to normal to the fill");
+    require(batteryInks(Colors{}, QColor("#c62828"), 80, false, false).outline == QColor("#c62828"),
+            "An uncoloured battery does not follow its slot");
+    require(textSwatches().size() == 10 && !backgroundSwatches().first()
+                    && outlineSwatches(BatteryState::Low).at(1) == 0xff000000
+                    && colorValue(0xffc62828) == "#c62828"
+                    && qColor(0xffc62828) == QColor("#c62828") && rgb(QColor()) == noColor,
+            "Swatches lost none or black");
     require(isPhoneScreen({ 720, 1600 }, 300) && isPhoneScreen({ 1600, 720 }, 300),
             "Phone detection changed with rotation");
     require(isPhoneScreen({ 1080, 2400 }, 450), "Phone detection ignored density");

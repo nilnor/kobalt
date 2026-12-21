@@ -150,6 +150,8 @@ private slots:
     void headerFooterTicksMainText();
     void headerFooterTicksHybrid();
     void headerFooterProgressTop();
+    void headerFooterColors_data();
+    void headerFooterColors();
     void headerFooterSizes_data();
     void headerFooterSizes();
     void menuBookProgress_data();
@@ -418,6 +420,8 @@ private slots:
     void pinnedBookmarks();
     void percentageFormat_data();
     void percentageFormat();
+    void headerFooterColors_data();
+    void headerFooterColors();
     void headerFooterSizes_data();
     void headerFooterSizes();
     void menuBookProgress_data();
